@@ -1,0 +1,98 @@
+name: Photo studio offline releases
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '留空只构建和测试。发布时填已推送的标签，例如 v0.30.0'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: win32-x64
+            runner: windows-2022
+          - target: darwin-arm64
+            runner: macos-15
+          - target: darwin-x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - name: Check release tag
+        shell: bash
+        run: |
+          if [[ -n "$RELEASE_TAG" && ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then exit 1; fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.RELEASE_TAG && format('refs/tags/{0}', env.RELEASE_TAG) || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Package and verify extracted ZIP
+        env:
+          PHOTOGRAPH_TARGET: ${{ matrix.target }}
+        run: npm run package:offline
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: photograph-${{ matrix.target }}
+          path: dist/*.zip*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push' || inputs.tag != ''
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: photograph-*
+          path: dist
+          merge-multiple: true
+      - name: Verify and publish all three packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets=()
+          for target in win32-x64 darwin-arm64 darwin-x64; do
+            file="dsh-plugin-photograph-${RELEASE_TAG#v}-$target.zip"
+            sha256sum --check "$file.sha256"
+            assets+=("$file" "$file.sha256")
+          done
+          cat > notes.md <<'EOF'
+          照片工作台支持只读浏览、RAW 和 JPEG 配对、AI 辅助选片、单张与批量调整、整组导出。大目录可边加载边浏览，右键照片即可复制。
+
+          请选择与 DSH 运行架构一致的离线包，下载同名 .sha256 校验文件。
+          - Windows x64 选 win32-x64
+          - Apple 芯片 Mac 选 darwin-arm64
+          - Intel Mac 选 darwin-x64
+
+          解压后在 DSH 的「插件 → 添加插件」中选择包含 package.json 与 node_modules 的目录。请保留解压目录。GitHub 自动生成的 Source code 不包含依赖。
+          手动选片无需模型。ART 需另装，未检测到时可用 JPEG 快速预览。
+
+          [安装指南](https://github.com/ImShaoJun/dsh-photo-studio/blob/main/docs/INSTALL.md) · [使用指南](https://github.com/ImShaoJun/dsh-photo-studio/blob/main/docs/USAGE.md)
+
+          本项目公开源码，暂未采用开源许可证。第三方依赖遵循各自的许可证。
+          EOF
+          gh release create "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --title "照片工作台 $RELEASE_TAG" --notes-file notes.md

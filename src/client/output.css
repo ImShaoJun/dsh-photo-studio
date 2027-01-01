@@ -1,0 +1,69 @@
+/* Leave the editor via its own Back action, which protects unsaved edits. */
+.phg .po-leave {
+  max-width: min(92%, 430px); padding: 23px; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 16px; background: var(--panel); box-shadow: var(--elevation); margin: auto;
+}
+.phg .po-leave::backdrop { background: rgb(0 0 0 / .36); }
+.phg .po-leave h2 { margin: 0 0 8px; font-size: 19px; }
+.phg .po-leave p { font-size: 14px; color: var(--body); }
+.phg .po-leave-actions { margin-top: 22px; justify-content: flex-end; }
+.phg .po-leave-actions .ps-link { margin-right: auto; padding-inline: 0; }
+.phg .po-view-tools { flex-wrap: nowrap; gap: 8px; max-width: 100%; }
+.phg .po-view-tools .po-single { background: var(--line); color: var(--accent); white-space: nowrap; }
+.phg .ps-main:has(.po-screen) { max-width: 1560px; padding-block: 0; }
+.phg .po-screen { display: flex; flex-direction: column; min-height: 100cqh; }
+.phg .phg-center:has(.po-screen) { container-type: size; scrollbar-gutter: auto; }
+.phg .po-nav { padding: 12px 0; border-bottom: 1px solid var(--line); gap: 8px 18px; }
+.phg .po-nav > .ps-link { margin-left: -6px; }
+.phg .po-dest { flex: 1; min-width: 0; flex-wrap: nowrap; }
+.phg .po-dest h1 { font-size: 17px; font-weight: 620; flex: none; }
+.phg .po-dest .ps-note { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.phg .po-nav-end { gap: 6px; margin-right: -6px; }
+.phg .po-grid[data-square] button.po-frame { aspect-ratio: 1; }
+.phg .po-grid { flex: 1; align-content: safe center; }
+.phg .po-grid { display: grid; gap: 28px 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%,270px),1fr)); margin: 22px 0 28px; }
+.phg .po-photo { margin: 0; min-width: 0; }
+.phg button.po-frame, .phg button.po-frame:hover:not(:disabled) {
+  display: block; border: 0; padding: 0; position: relative; width: 100%; aspect-ratio: 1.4;
+  max-height: clamp(235px, 51vh, 680px); background: var(--mat); border-radius: 1px; overflow: hidden; cursor: zoom-in;
+}
+.phg .po-proof {
+  width: min(94%, 1320px); height: 94%; max-width: none; max-height: none; border: 0; padding: 12px;
+  border-radius: 12px; color: var(--ink); background: var(--paper); margin: auto;
+}
+.phg .po-proof[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; }
+.phg .po-proof::backdrop { background: rgb(0 0 0 / .65); }
+.phg .po-proof strong { font-size: 14px; overflow-wrap: anywhere; }
+.phg .po-inspect { display: grid; place-items: center; min-height: 0; background: #181818; color: white; border-radius: 7px; overflow: hidden; position: relative; }
+.phg .po-inspect img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.phg .po-frame .po-original, .phg .po-frame > img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.phg .po-loading { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--muted); }
+.phg .po-check {
+  position: absolute; bottom: 10px; left: 10px; padding: 4px 8px; border-radius: 6px;
+  line-height: 1.45; background: rgb(16 16 16 / .78); color: white; font-size: 12px; font-weight: 550;
+}
+.phg .po-photo figcaption { padding: 8px 2px 0; line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; }
+
+.phg .po-photo figcaption > div:first-child { flex-wrap: nowrap; min-height: 32px; }
+.phg .po-photo figcaption strong { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phg .po-photo figcaption .ps-link { padding-inline: 0; font-weight: 600; flex: none; }
+.phg .po-photo small { display: inline-block; margin-left: 6px; color: var(--muted); }
+.phg .po-photo select { font-size: 13px; min-height: 30px; padding-block: 3px; }
+.phg .po-saved { font-size: 13px; color: var(--body); }
+.phg .po-footer { display: flex; gap: 14px; justify-content: space-between; flex-wrap: wrap; align-items: center;
+  border-top: 1px solid var(--line); padding: 16px 0; position: sticky; bottom: 0; z-index: 3;
+  background: var(--paper); font-size: 14px; overflow-wrap: anywhere; }
+.phg .po-footer > div { min-width: 0; flex: 1 1 230px; }
+.phg .po-footer progress { display: block; width: min(100%, 300px); height: 6px; margin-block: 6px; accent-color: var(--accent); }
+.phg .po-download { padding: 9px 16px; border-radius: 8px; color: var(--on-accent); background: var(--accent); text-decoration: none; }
+.phg .po-download:hover { background: var(--accent-hover); }
+.phg .po-download-actions .po-download { background: var(--panel); color: var(--ink); border: 1px solid var(--control-line); padding-block: 6px; }
+.phg .po-footer .po-download-actions { flex: 0 1 auto; justify-content: flex-end; }
+@container studio (max-width: 620px) {
+  .phg .po-footer { gap: 7px; padding-block: 10px; }
+  .phg .po-dest { order: 1; flex-basis: 100%; }
+  .phg .po-grid { gap: 14px; }
+}
+@container studio (min-width: 1400px) {
+  .phg .po-grid { grid-template-columns: repeat(auto-fit, minmax(318px,1fr)); }
+}

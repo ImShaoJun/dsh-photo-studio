@@ -1,0 +1,56 @@
+{
+  "name": "dsh-plugin-photograph",
+  "version": "0.30.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "description": "A local DSH photo studio with independent selection histories, AI-assisted review, optional local ART rendering, guided edit plans with visual checks, RW2 previews and on-demand RAW rendering.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "docs",
+    "src",
+    "scripts",
+    "tests"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs",
+    "check": "node scripts/check.mjs",
+    "package:offline": "node scripts/package-offline.mjs"
+  },
+  "dependencies": {
+    "sharp": "0.35.5"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.5.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "optionalDependencies": {
+    "lightdrift-libraw": "1.0.1"
+  }
+}
