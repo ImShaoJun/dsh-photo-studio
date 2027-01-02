@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as tasks from '../src/shared/tasks.js';
+import { selectionIntent } from '../src/shared/selection-intent.js';
 import { galleryRatio, pickerBlocks } from '../src/shared/gallery-rows.js';
 import { photoSettings, hasCameraPreview, pairedRw2, usesArt } from '../src/shared/adjustments.js';
 
@@ -11,7 +12,7 @@ const assistantSource = await readFile(new URL('../src/client/assistant.js', imp
 const studio = await readFile(new URL('../src/client/studio.js', import.meta.url), 'utf8');
 const gallery = await readFile(new URL('../src/client/gallery.js', import.meta.url), 'utf8');
 const output = await readFile(new URL('../src/client/output.js', import.meta.url), 'utf8');
-async function setup(initial, camera = false, settings = null, model = { mode: 'vision' }) {
+async function setup(initial, camera = false, settings = null, model = { mode: 'vision' }, local = {}) {
   const index = ['RAW', 'JPEG', 'Pair'].map((assetId, i) => ({
     assetId, name: assetId, pair: ['raw-only', 'jpeg-only', 'paired'][i], hasPreview: i > 0, files: [],
   }));
@@ -22,6 +23,9 @@ async function setup(initial, camera = false, settings = null, model = { mode: '
     previewSource: 'jpeg', pair: 'paired', files: [{ kind: 'raw', name: 'P1.RW2' }, { kind: 'jpeg', name: 'P1.JPG' }],
   });
   const data = { lastTab: 'Poster', scanId: 'fixture', path: 'fixture', index };
+  for (let i = 0; i < (local.extra ?? 0); i++) {
+    index.push({ assetId: 'x' + i, name: 'x' + i, hasPreview: true, pair: 'jpeg-only', files: [] });
+  }
   const records = ['Poster', 'Cover', 'Offline'].map((id, i) => ({
     id, name: id, revision: 1, count: 1, lockedIds: [], versions: [],
     assetIds: i === 2 ? ['RAW'] : ['RAW', 'JPEG', 'Pair'],
@@ -38,7 +42,7 @@ async function setup(initial, camera = false, settings = null, model = { mode: '
     return { type, props: attrs ?? {}, children: children.flat(Infinity).filter(Boolean) };
   }
   const { usePhotoAssistant, useStudio } = vm.runInNewContext(assistantSource + '\n' + output + '\n' + gallery + '\n' + studio + '\n({usePhotoAssistant, useStudio})', {
-    useMemo: fn => fn(), galleryRatio, PhotoEditor: 'photo-editor',
+    useMemo: fn => fn(), selectionIntent, galleryRatio, PhotoEditor: 'photo-editor',
     ...tasks, photoSettings, hasCameraPreview, pairedRw2, usesArt, AbortController, useState, useRef: current => useState({ current })[0], useEffect: fn => effects.push(fn),
     t: key => key === 'localeCode' ? 'zh' : key, h,
     button: (label, onClick, props) => h('button', { onClick, ...props }, label),
@@ -56,7 +60,7 @@ async function setup(initial, camera = false, settings = null, model = { mode: '
   function render() {
     cursor = 0;
     effects.length = 0;
-    const assistant = usePhotoAssistant(settings, null, data);
+    const assistant = usePhotoAssistant(settings, null, data, local);
     return useStudio({ data, assistant, desk, setDesk: next => { desk = next; }, byId, root: {},
       filtered: index, selected: [], thumbnailView() {}, onSaved() {} }).render(() => null);
   }
@@ -74,6 +78,42 @@ async function setup(initial, camera = false, settings = null, model = { mode: '
   const notice = () => find(n => n.props.className === 'ps-notice').children[0];
   return { calls, click, privacy, check, find, notice, submit: () => find(n => n.type === 'form').props.onSubmit({ preventDefault() {} }) };
 }
+
+await test('semantic swap discloses a bounded shortlist and planner, opt-out and questions restrict the payload', async () => {
+  const task = { currentId: 'v1', count: 2, goal: '沙滩', withImages: true, lockedIds: ['JPEG'],
+    assetIds: ['JPEG', 'Pair', ...Array.from({ length: 60 }, (_, i) => 'x' + i)],
+    versions: [{ id: 'v1', number: 1, source: 'user', items: [{ assetId: 'JPEG' }, { assetId: 'Pair' }] }] };
+  for (const mode of ['swap', 'disabled', 'ask', 'noPlanner']) {
+    const ui = await setup(task, false, null, { mode: 'vision', visualIndex: { model: 'v', entries: [] } },
+      { ready: true, active: true, extra: 60 });
+    ui.find(n => n.props['data-pick'] === 1).props.onClick();
+    ui.click('继续讨论');
+    const value = mode === 'ask' ? '为什么选第二张？' : '只换第二张，换成海边奔跑的孩子，有故事感';
+    ui.find(n => n.type === 'input' && n.props.maxLength === 4000).props.onChange({ target: { value } });
+    if (mode === 'disabled') ui.check().onChange({ target: { checked: false } });
+    if (mode === 'noPlanner') {
+      const checkbox = ui.find(n => n.type === 'label' && n.children.some(c => typeof c === 'string' && c.includes('让 AI 拆解')));
+      checkbox.children[0].props.onChange({ target: { checked: false } });
+    }
+    if (mode === 'swap') assert.match(ui.notice(), /拆解要求另用 1 次纯文字调用.*26 张/);
+    else assert.doesNotMatch(ui.notice(), /拆解要求/);
+    ui.submit();
+    await new Promise(setImmediate);
+    const sent = ui.calls.at(-1);
+    assert.equal(sent.method, 'suggestTask');
+    if (['swap', 'noPlanner'].includes(mode)) {
+      assert.equal(sent.localSearch.wait, true);
+      assert.equal(sent.localSearch.plan, mode === 'swap');
+      assert.equal(sent.localSearch.cap, 26);
+      assert.equal(sent.visualPlan.uploadIds.length, 62);
+      assert.equal(sent.slot, 1);
+    } else {
+      assert.equal(sent.localSearch, undefined);
+      if (mode === 'ask') assert.deepEqual([...sent.visualPlan.uploadIds], ['JPEG', 'Pair']);
+      else assert.equal(sent.withImages, false);
+    }
+  }
+});
 
 await test('single-photo AI sends only editing preferences and honors the chosen image source', async () => {
   const initial = { currentId: 'v1', withImages: true, photoEdits: { JPEG: {} },

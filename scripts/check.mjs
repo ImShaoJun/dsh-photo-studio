@@ -7,7 +7,7 @@ const read = p => readFile(new URL(p,root), 'utf8');
 const pkg = JSON.parse(await read('package.json'));
 assert.equal(pkg.name, 'dsh-plugin-photograph');
 assert.equal(pkg.dsh.client.platform, 'web');
-assert.deepEqual(pkg.dependencies, { sharp: '0.35.5' });
+assert.deepEqual(pkg.dependencies, { sharp: '0.35.5', 'onnxruntime-node': '1.23.2', undici: '7.30.5' });
 assert.deepEqual(pkg.optionalDependencies, { 'lightdrift-libraw': '1.0.1' });
 const locked = JSON.parse(await read('package-lock.json')).packages[''];
 assert.equal(locked.version, pkg.version);
@@ -16,6 +16,9 @@ assert.deepEqual(locked.dependencies, pkg.dependencies);
 assert.deepEqual(locked.optionalDependencies, pkg.optionalDependencies);
 assert.equal(Object.keys(pkg.devDependencies ?? {}).length, 0);
 assert.equal(pkg.scripts?.postinstall, undefined);
+for (const name of ['clip-model', 'clip-worker', 'clip-runtime', 'semantic-index']) {
+  assert.ok((await stat(new URL('src/host/' + name + '.js', root))).isFile());
+}
 for (const path of ['./index.js','./client.js','./icon.svg','./cordis.patch.yml','./README.md','./src/host/raw-process.js','./src/host/rw2.js']) assert.ok((await stat(new URL(path,root))).isFile());
 for(const lang of ['zh','en']) {
   const locale = JSON.parse(await read(`locale/${lang}.json`));

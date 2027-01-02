@@ -8,7 +8,7 @@ function photoCheckbox(label, checked, onChange, disabled = false, props = {}) {
 }
 
 // The owner decides which words can be reused across tasks. Never infer a saved preference from a chat.
-function usePhotoAssistant(settings, update, data) {
+function usePhotoAssistant(settings, update, data, semantic = {}) {
   const zh = t('localeCode') === 'zh';
   const say = (cn, en) => zh ? cn : en;
   const [info, setInfo] = useState({});
@@ -16,6 +16,8 @@ function usePhotoAssistant(settings, update, data) {
   const [enabled, setEnabled] = useState(false);
   const [issue, setIssue] = useState('');
   const [saving, setSaving] = useState(false);
+  const [waitForIndex, setWait] = useState(true);
+  const [planner, setPlanner] = useState(true);
   const latest = useRef(null);
   function refresh() {
     latest.current?.abort();
@@ -33,6 +35,16 @@ function usePhotoAssistant(settings, update, data) {
     if (!index || !visual || direct) return;
     return { model: index.model, uploadIds: ids.filter(id => previews.has(id) && !known.has(id)) };
   }
+  function retrieval(ids, checked, mode, request, task, slot, fullRange = false) {
+    if (!checked || !canAttach || mode === 'full' || data.scanId === 'sample' ||
+        (!semantic.ready && !semantic.active) || !ids.some(id => previews.has(id))) return;
+    const swapCap = slot != null && !fullRange ? (taskVersion(task)?.items.length ?? 0) + 24 : Infinity;
+    if (ids.length <= Math.min(swapCap, mode === 'fine' ? DETAIL_LIMIT : QUICK_LIMIT)) return;
+    const intent = selectionIntent(request || '', task?.goal || '', slot != null);
+    if (intent.question) return;
+    return { enabled: true, wait: !!semantic.active && waitForIndex,
+      plan: intent.complex && planner, complex: intent.complex, cap: Math.min(swapCap, ids.length) };
+  }
   const modes = { quick: say('快速选片', 'Quick'), fine: say('精细选片', 'Detailed'), full: say('全面审阅', 'All photos') };
   function reviewControl(mode, images, disabled, change) {
     return h('select', { className: 'ps-method', 'aria-label': say('选片方式', 'Review mode'),
@@ -45,13 +57,20 @@ function usePhotoAssistant(settings, update, data) {
     const scope = say('参与 ' + c.considered + ' / ' + c.total + ' 张', c.considered + '/' + c.total + ' considered');
     const extra = c.mode === 'fine' ? say('复核 ' + c.final + ' 张' + (c.expanded ? '，补看 ' + c.expanded + ' 张' : ''),
       'Reviewed ' + c.final + ', including ' + c.expanded + ' alternatives') : '';
-    return [modes[c.mode], scope, extra].filter(Boolean).join(' · ');
+    const local = c.semantic;
+    const how = local && say('本地检索 ' + local.indexed + '/' + local.scope + ' 张', 'Local search ' + local.indexed + '/' + local.scope);
+    const terms = local?.phrases?.join('、');
+    return [modes[c.mode], how, scope, extra,
+      local?.partial && say('使用部分索引', 'Partial index'),
+      c.fallback && say('本轮使用常规初筛', 'Standard shortlist'),
+      local?.planner === 'fallback' && say('已改用本地拆词', 'Local phrasing fallback'),
+      terms && say('检索词 ', 'Queries: ') + terms].filter(Boolean).join(' · ');
   }
   // Use the same IDs, cache snapshot and limits as the request. A local
   // shortlist is not known until submission, so disclose an upper bound.
-  function sharing(ids, checked, direct, mode) {
+  function sharing(ids, checked, direct, mode, cap = ids.length) {
     const count = ids.filter(id => previews.has(id)).length;
-    const { first, detail } = reviewLimits(mode, ids.length);
+    const { first, detail } = reviewLimits(mode, cap);
     const available = canAttach && count > 0;
     const visual = checked && available;
     const cached = index && !direct ? count - plan(ids, true, false).uploadIds.length : 0;
@@ -139,8 +158,14 @@ function usePhotoAssistant(settings, update, data) {
         'aria-label': label, title: input.notice, onChange: e => change(e.target.value) },
         input.options.map(([value, text, hint]) => h('option', { key: value, value, title: hint }, text))));
   }
-  function controls({ ids, checked, setChecked, direct, setDirect, mode, request, disabled }) {
-    const view = sharing(ids, checked, direct, mode);
+  function controls({ ids, checked, setChecked, direct, setDirect, mode, request, disabled, localSearch }) {
+    const view = sharing(ids, checked, direct, mode, localSearch?.cap);
+    if (localSearch && view.visual) {
+      const info = semantic.active ? localSearch.wait ? say('等分析完成', 'Wait for indexing') : say('使用已有索引', 'Use partial index') :
+        say('本地语义初筛', 'Local scene search');
+      view.notice = info + (localSearch.plan ? say(' · 拆解要求另用 1 次纯文字调用', ' · 1 extra text-only planning call') : '') +
+        say('。', '. ') + view.notice.replace(/^本地先筛选，/, '').replace(/^Shortlisted locally\. /, '');
+    }
     const modelLabel = [info.model || say('DSH 默认模型', 'DSH default model'), labels[info.mode]].filter(Boolean).join(' · ');
     const hint = mode === 'fine' ? say('优先比较连拍中的细节。复核时可能再次发送已分析过的缩略图。', 'Compare details in bursts. Review can resend previews.')
       : mode === 'full' ? say('逐批查看所选范围内的全部照片，适合检查有没有漏选。', 'Review the entire selected range in batches.')
@@ -157,6 +182,11 @@ function usePhotoAssistant(settings, update, data) {
         photoCheckbox(say('允许 AI 查看照片', 'Allow visual review'), view.visual, setChecked,
           !view.available || disabled, { className: 'ps-privacy' }),
         h('p', null, say('关闭后只发送文字要求、文件名、拍摄信息和相关任务记录。', 'When off, send only text, filenames, metadata and relevant task history.')),
+        localSearch && view.visual && h('div', { className: 'ps-cost' },
+          h('p', null, say('本机从 ' + ids.length + ' 张内检索，初选最多 ' + view.first + ' 张。模型或索引不可用时改用常规初筛。',
+            'Search ' + ids.length + ' locally, then review up to ' + view.first + '. Standard selection if unavailable.')),
+          semantic.active && photoCheckbox(say('等待分析完成再选片', 'Wait for complete indexing'), waitForIndex, setWait, disabled),
+          localSearch.complex && photoCheckbox(say('让 AI 拆解创作要求（仅要求和任务目标）', 'Plan with AI using the request and task goal only'), planner, setPlanner, disabled)),
         view.visual && index && view.first > 0 && h('div', null,
           photoCheckbox(say('本次重新看图', 'Review images directly this time'), !!direct, setDirect, disabled),
           h('p', null, direct ? say('跳过以往分析，本次也不保存新的画面描述。', 'Skip existing descriptions and do not save new ones.') :
@@ -182,6 +212,6 @@ function usePhotoAssistant(settings, update, data) {
           button(say('保存并启用', 'Save and use'), () => save(draft), { disabled: !draft.trim() || saving, className: 'phg-primary' })),
         issue && h('span', { role: 'alert' }, issue))));
   }
-  return { controls, editing, editInput, referencePicker, reviewControl, coverage, refresh, plan, notes: known, indexed: !!index,
+  return { controls, editing, editInput, referencePicker, reviewControl, coverage, refresh, plan, retrieval, semanticReady: semantic.ready, notes: known, indexed: !!index,
     preference: enabled ? saved : undefined, missing, canAttach };
 }

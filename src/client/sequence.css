@@ -65,11 +65,11 @@
 .phg .pe-proof-head strong { font-size: 16px; }
 .phg .pe-proof-head .ps-note { margin-right: auto; }
 .phg .pe-proof-head button[aria-pressed=true] { border-color: var(--ink); background: var(--selected); }
-.phg .pe-proof-stage { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); background: #474747; gap: 1px; }
-.phg .pe-proof-image { background: #101010; color: white; position: relative; min-height: 0; display: grid; place-items: center; }
+.phg .pe-proof-stage { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); background: var(--control-line); gap: 1px; }
+.phg .pe-proof-image { background: var(--photo-surround); color: var(--ink); position: relative; min-height: 0; display: grid; place-items: center; }
 .phg .pe-proof-image:first-child { order: 1; }
 .phg .pe-proof-image canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.phg .pe-proof-image figcaption { position: absolute; top: 12px; left: 12px; background: #111d; padding: 4px 10px; border-radius: 4px; font-size: 13px; }
+.phg .pe-proof-image figcaption { position: absolute; top: 12px; left: 12px; background: var(--panel); color: var(--ink); padding: 4px 10px; border-radius: 4px; font-size: 13px; }
 .phg .pe-proof-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 24px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
 .phg .pe-proof-foot button:last-child { margin-left: auto; }
 @media (max-aspect-ratio: 1/1) {

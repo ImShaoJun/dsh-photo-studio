@@ -73,6 +73,7 @@ function projectHome({ state, album, title, tasks, taskEntry, frame, go, begin, 
           { className: 'ps-link', disabled: busy }) :
           scopeRows.length > 1 && button(say('相似画面各留一张', 'One per similar group'), state.group, { className: 'ps-link', disabled: busy })),
       assistant.controls({ ids: offered, checked: state.withImages, setChecked: state.setWithImages,
+        localSearch: assistant.retrieval?.(offered, state.withImages, state.reviewMode, brief),
         direct: state.direct, setDirect: state.setDirect, mode: state.reviewMode, request: brief, disabled: busy })),
       !offered.length && row('phg-warn', say('这个范围没有照片。', 'No photos match.'),
         !rangeOpen && dates && button(say('取消日期限制', 'Clear dates'), state.clearDates),

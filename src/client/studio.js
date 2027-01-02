@@ -20,12 +20,33 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
   const zh = t('localeCode') === 'zh';
   const say = (cn, en) => zh ? cn : en;
   const [tasks, setTasks] = useState([]);
+  const [showOriginals, setShowOriginals] = useState(false);
   const [temporary, setTemporary] = useState(null);
   const [opening, setOpening] = useState(false);
   const [pickingSingle, setPickingSingle] = useState(false);
   const loadingSingle = useRef(false);
   const returnScroll = useRef(null);
+  const panelWidth = useRef(null);
   const pictures = useRef({ cache: new Map(), running: null });
+  // Only committed standalone adjustments belong in the gallery. A message,
+  // a trial, or a photo used in a selection is not a saved independent edit.
+  const savedEdits = useMemo(() => {
+    const edits = new Map();
+    for (const owner of tasks) {
+      if (!owner.direct || owner.stale || !owner.currentId) continue;
+      const assetId = owner.assetIds[0], entry = owner.photoEdits?.[assetId];
+      if (!entry?.saved || edits.has(assetId)) continue;
+      const engine = entry.savedEngine ?? 'quick';
+      const params = { scanId: data.scanId, versionId: owner.currentId, assetId, engine };
+      edits.set(assetId, {
+        preview: { ...params, task: owner, pictures: pictures.current, say },
+        detail: signal => outputRequest(pictures.current, { ...params, method: 'savedThumbnail',
+          detail: true, taskId: owner.id, revision: owner.revision }, signal),
+      });
+    }
+    return edits;
+  }, [tasks, data.scanId, zh]);
+  const gallery = { edits: savedEdits, originals: showOriginals };
   const [artVersion, setArtVersion] = useState(null);
   const [artTarget, setArtTarget] = useState('');
   const [hideArtHelp, setHideArtHelp] = useState(false);
@@ -88,9 +109,12 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
   const lockedTarget = replaceSlot != null && task.lockedIds.includes(chosen[replaceSlot]);
   const fastRange = replaceSlot != null ? replacementRange(task, replaceSlot, byId) : source;
   const reviewMode = question ? 'quick' : session.reviewMode ?? 'quick';
-  const scopeIds = focused ? [focused] : question ? discussionIds : fromCurrent ? chosen : session.fullRange || reviewMode === 'full' ? source : fastRange;
   const imagePreference = item => sessions[item.id]?.withImages ?? item.withImages ?? taskVersion(item)?.withImages ?? true;
   const sendImages = task && imagePreference(task);
+  const localSearch = task && !question && !fromCurrent &&
+    assistant.retrieval?.(source, sendImages, reviewMode, draftText, task, replaceSlot, session.fullRange);
+  const scopeIds = focused ? [focused] : question ? discussionIds : fromCurrent ? chosen :
+    session.fullRange || reviewMode === 'full' || localSearch ? source : fastRange;
   const canReview = sendImages && assistant.canAttach && scopeIds.some(id => byId.get(id)?.hasPreview);
   const method = reviewMode === 'fine' && !canReview ? 'quick' : reviewMode;
   const version = v => say('第 ' + v.number + ' 版', 'Version ' + v.number);
@@ -232,6 +256,22 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
       return () => cancelAnimationFrame(frame);
     }
   }, [page, panel, comparing, slot, task?.currentId, current?.discussion?.length]);
+  // Filters and narrow panes wrap the controls onto additional lines. Keep
+  // group headers and keyboard scrolling aligned with their actual height.
+  useEffect(() => {
+    if (page !== 'library' || typeof ResizeObserver === 'undefined') return;
+    const center = root.current?.querySelector('.phg-center');
+    const tools = center?.querySelector('.ps-library-tools');
+    if (!tools) return;
+    const measure = () => center.style.setProperty('--gallery-tools-height', tools.offsetHeight + 'px');
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(tools);
+    return () => {
+      observer.disconnect();
+      center.style.removeProperty('--gallery-tools-height');
+    };
+  }, [page]);
   useEffect(() => {
     if (!activeId || panel || slot != null) return;
     const selected = root.current?.querySelector('.pr-print[aria-pressed=true]');
@@ -254,11 +294,12 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
     try {
       const identity = target ? { taskId: key, revision: target.revision } : {};
       const result = await callHost({ method, scanId: data.scanId, ...identity, ...payload }, signal,
-        method === 'suggestTask' && (payload.visualPlan || (!payload.discuss && !payload.fromCurrent && target.assetIds.length > AI_BATCH_SIZE))
+        method === 'suggestTask' && (payload.localSearch || payload.visualPlan || (!payload.discuss && !payload.fromCurrent && target.assetIds.length > AI_BATCH_SIZE))
           ? progress => patch(key, { progress }) : undefined);
       if (alive.aborted) return;
       if (signal.aborted) throw signal.reason;
       remember(result.task);
+      if (method === 'savePhotoEdit' && result.task.direct) setShowOriginals(false);
       patch(key, after);
       return result.task;
     } catch (e) {
@@ -281,10 +322,11 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
     const version = taskVersion(target);
     const replace = state.slot ?? options.slot;
     const range = options.discuss ? discussionIds : options.fromCurrent && version ? version.items.map(item => item.assetId)
-      : replace != null && !state.fullRange && method !== 'full' ? replacementRange(target, replace, byId) : target.assetIds;
+      : replace != null && !localSearch && !state.fullRange && method !== 'full' ? replacementRange(target, replace, byId) : target.assetIds;
     const withImages = assistant.canAttach && includeThumbnails(options.withImages ?? imagePreference(target), imageCount(range));
     const payload = {
       request: request.trim(), reviewMode: method, visualPlan: assistant.plan?.(range, withImages, state.direct),
+      localSearch: options.discuss || options.fromCurrent ? undefined : localSearch || undefined,
       withImages, preference: assistant.preference, fullRange: !!state.fullRange,
       slot: options.discuss ? undefined : state.slot ?? options.slot, pinIds: options.discuss ? [] : options.pinIds ?? state.pinIds,
       ...(options.discuss && comparePrevious && { previousSlot: compareIndex }),
@@ -466,6 +508,7 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
       },
     } : null;
     return h(PhotoEditor, {
+      panelWidth,
       key: task.id + '/' + current.id + '/' + id + '/' + session.editEpoch, sequence, data, task, version: current, artVersion, engine, before: photoSettings(session.photoBefore), item: byId.get(id), title: label(id), position: position(chosen.indexOf(id)),
       draft, strength: session.photoStrength, values: settings, pending, feedback: progress(), missing: assistant.missing, deskButton, rendering: pictures.current,
       originalThumbnail: () => thumbnailView(byId.get(id)), switching: !!session.switching,
@@ -834,8 +877,15 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
     const sent = !v.withImages && !v.inspected ? say('仅查看照片信息', 'Metadata only')
       : !v.inspected ? say('沿用已有分析，未发送图片', 'Used existing descriptions without sending images')
       : say('发送了 ' + v.inspected + ' 张缩略图', 'Sent ' + v.inspected + ' thumbnails');
-    return small([assistant.coverage?.(v.coverage), v.model, v.usedPreference && say('已参考偏好', 'Preferences used'),
+    const details = small([assistant.coverage?.(v.coverage), v.model, v.usedPreference && say('已参考偏好', 'Preferences used'),
       !v.coverage && v.rangeCount && v.slot != null && say('本轮范围 ', 'Scope ') + count(v.rangeCount), sent].filter(Boolean).join(' · '));
+    const local = v.coverage?.semantic;
+    if (!local || task.stale) return details;
+    const inspect = (ids, name) => ids?.length > 0 && action(name + ' · ' + count(ids.length),
+      () => open([ids[0]], { sequence: ids }), { className: 'ps-link' });
+    return h('div', { className: 'ps-sem-summary' }, details,
+      row('', inspect(local.candidates, say('查看初选候选', 'First pass')),
+        inspect(local.detail, say('查看复核照片', 'Detailed pass'))));
   }
   function exchange(note) {
     return h('section', { key: note.id, className: 'ps-question' },
@@ -1022,7 +1072,8 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
     const controller = new AbortController();
     matching.current = controller;
     const signal = controller.signal;
-    callHost({ method: 'similarPhotos', scanId: data.scanId, assetId: id, assetIds: source, excludeIds: chosen }, signal)
+    callHost({ method: 'similarPhotos', scanId: data.scanId, assetId: id, assetIds: source, excludeIds: chosen,
+      strategy: typeof session.similar === 'string' ? session.similar : undefined }, signal)
       .then(matches => { if (!signal.aborted) patch(page, { matches }); })
       .catch(reason => { if (!signal.aborted) patch(page, { matches: { assetIds: [], compared: 0 }, error: reason.message }); });
     return () => controller.abort();
@@ -1041,11 +1092,18 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
           frame(id, 'ps-hero', h('span', { className: 'ps-badge' }, position(slot)), null, chosen),
           h('figcaption', null, h('strong', null, label(id)), h('p', { className: 'ps-reason' }, current.items[slot].reason))),
         h('div', { className: 'ps-options' },
-          row('phg-tabs', showSimilar && action(say('相似照片', 'Similar'), () => pickSlot(slot, true), { 'aria-pressed': similar, disabled: pending }),
+          row('phg-tabs', showSimilar && action(say('相似照片', 'Similar'), () => pickSlot(slot, assistant.semanticReady ? 'similar' : true),
+            { 'aria-pressed': similar === true || similar === 'similar', disabled: pending }),
+            showSimilar && assistant.semanticReady && ['burst', 'different'].map(key => action(
+              key === 'burst' ? say('同组连拍', 'Same burst') : say('不同场景', 'Different scenes'),
+              () => pickSlot(slot, key), { key, 'aria-pressed': similar === key, disabled: pending })),
             action(say('全部备选', 'All alternatives') + ' · ' + spare.length, () => pickSlot(slot, false), { 'aria-pressed': !similar, disabled: pending })),
           h('p', { className: 'ps-note', role: 'status' }, similar
-            ? !matches ? say('正在本地比较附近照片…', 'Comparing nearby photos locally…') :
-              !options.length ? say('没有可比较的缩略图。', 'No available thumbnails to compare.') :
+            ? !matches ? say('正在本机比较照片…', 'Comparing photos locally…') :
+              !options.length ? say('没有符合条件的照片，请查看全部备选。', 'No matches. Try all alternatives.') :
+              matches.strategy === 'burst' ? say('按拍摄时间和相机找出同一组连拍。', 'Same burst by time and camera.') :
+              matches.strategy === 'different' ? say('优先显示与本版画面差异大的照片。', 'Least similar to the current set.') :
+              matches.strategy === 'similar' ? say('本地语义比较 ' + matches.compared + ' 张，按画面相似度排列。', 'Compared ' + matches.compared + ' locally by scene.') :
               say('本地比较了附近 ' + matches.compared + ' 张照片，按色彩和构图相似度排列。', 'Compared ' + matches.compared + ' nearby photos locally by color and composition.')
             : null),
           h('div', { className: 'ps-alternatives' }, options.map(key => h('figure', { key },
@@ -1129,6 +1187,12 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
       current?.discussion?.length > 0 && session.refine && exchange(current.discussion.at(-1)),
       frozen && !question && row('phg-between ps-locked', small(say('所有照片都已锁定，可继续提问或解锁后换片。', 'All photos locked. Ask a question or unlock to edit.')),
         button(say('全部解锁', 'Unlock all'), () => locks([]), { disabled: pending })),
+      slot != null && assistant.semanticReady && !pending && row('phg-tabs ps-swap-intents',
+        ...[say('表情更自然', 'More natural expression'), say('环境更开阔', 'Wide shot'), say('背景更干净', 'Cleaner background'),
+          say('换个场景', 'Different scene')].map(reason => action(reason, () => patch(page, {
+            draft: say('只换第 ' + (slot + 1) + ' 张，', 'Replace photo ' + (slot + 1) + ', ') + reason,
+            mode: 'all', error: '', notice: '',
+          }), { key: reason, disabled: pending }))),
       h('form', { className: 'ps-prompt', onSubmit: submitDraft },
         h('div', { className: 'ps-input' },
           h('input', { 'aria-label': prompt, placeholder, maxLength: 4000, value: draft, disabled: pending, autoFocus: !!session.refine,
@@ -1159,8 +1223,9 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
           photoCheckbox(say('从全部备选中换', 'Search the full task'), !!session.fullRange,
             fullRange => patch(page, { fullRange }), pending, { className: 'ps-toggle' }),
           small(session.fullRange ? say('全部备选', 'Full range') + ' · ' + count(source.length) :
+            localSearch ? say('本机检索 ' + count(source.length) + '，本版另加最多 24 张备选', 'Search ' + count(source.length) + ' locally. Current picks plus up to 24 alternatives.') :
             say('本版作参照，另看 ' + count(fastRange.length - chosen.length) + '备选', 'Current picks plus ' + count(fastRange.length - chosen.length)))),
-        focused ? focusControl(focused) : !typed.choosePhoto && assistant.controls({ ids: scopeIds, checked: sendImages, setChecked: withImages => patch(page, { withImages }),
+        focused ? focusControl(focused) : !typed.choosePhoto && assistant.controls({ ids: scopeIds, checked: sendImages, localSearch, setChecked: withImages => patch(page, { withImages }),
           direct: !!session.direct, setDirect: direct => patch(page, { direct }), mode: method, request: draft, disabled: pending })));
   }
   function rawPurpose() {
@@ -1244,7 +1309,7 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
     const content = page === 'home' ? projectHome({
       state, album, title, tasks, taskEntry, frame, go, begin, pickSingle, assistant, data, say, count, word,
     }) : page === 'create' ? newTaskScreen() : task ? workspace() :
-      h('div', { className: 'ps-library' },
+      library(
         row('phg-between ps-library-top', h('div', { className: 'ps-library-title' },
           h('h1', null, action(word('back', clip(title)), () => go('home'),
             { title: say('目录概览', 'Shoot overview'), 'aria-label': say('目录概览', 'Shoot overview') }),
@@ -1255,8 +1320,7 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
                 'Loaded the first ' + data.catalog.files.length + ' of ' + data.supportedCount + ' supported files')))), deskButton),
         pickingSingle && row('phg-between pp-single-mode',
           h('strong', null, word('tune', say('点一张照片，直接开始修图', 'Click a photo to edit it'))),
-          action(say('取消', 'Cancel'), () => setPickingSingle(false))),
-        library());
+          action(say('取消', 'Cancel'), () => setPickingSingle(false))));
     const viewing = page !== 'home';
     return h('div', { className: 'ps-shell', 'data-desk': viewing ? desk : undefined }, page !== 'home' && page !== 'library' &&
       (task?.stale || (!task || (panel && panel !== 'photo' && panel !== 'output'))) && navigation(),
@@ -1266,7 +1330,11 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
         content));
   }
   return {
-    render, links, viewerTools, singleAction, pickForEdit: pickingSingle && page === 'library' ? singlePhoto : null,
+    render, links, viewerTools, singleAction, deskButton, pickForEdit: pickingSingle && page === 'library' ? singlePhoto : null,
+    gallery,
+    galleryToggle: savedEdits.size > 0 && button(showOriginals ? say('显示已修', 'Show edits') : say('显示原图', 'Show originals'),
+      () => setShowOriginals(value => !value), { 'aria-pressed': showOriginals,
+        title: say('切换图库中独立修图的显示效果，不改变文件', 'Switch between originals and saved standalone edits') }),
     loading: page === 'loading', home: page === 'home',
     keepSelection: selected.length > 1 && selected.length <= MAX_SELECTION && galleryIds.length === selected.length ?
       button(say('直接用这 ' + count(selected.length), 'Keep ' + count(selected.length)), () =>
@@ -1276,7 +1344,7 @@ function useStudio({ data, resetScope, creating, assistant, desk = 'dark', setDe
     canCreate: !!galleryIds.length && !loadError, fromGallery,
     selectionAction: () => button(word('plus', selected.length > 1 ? say('从中再挑', 'Narrow down') : say('用所选照片创作', 'Create with selection')), fromGallery,
       { disabled: !!loadError || creating || !galleryIds.length, className: 'phg-quiet' }),
-    viewKey: [page, panel, slot, session.inspect, session.refine, session.similar, session.matches?.assetIds?.join(','), comparing, pickingSingle,
+    viewKey: [page, panel, slot, session.inspect, session.refine, session.similar, session.matches?.assetIds?.join(','), comparing, pickingSingle, showOriginals,
       canCompare ? alternate : '', focused, session.sorting,
       composing || panel === 'manual' ? manual?.join(',') : form.preselected && page === 'create' ? form.ids.join(',') : '', revisionKey].join(':'),
   };

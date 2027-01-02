@@ -1,0 +1,21 @@
+.phg .ph-sem-dialog {
+  width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
+  padding: 22px; margin: auto; overflow: auto; background: var(--panel);
+  color: var(--ink); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 16px 64px #0003; font: inherit;
+}
+.phg .ph-sem-dialog::backdrop { background: rgb(12 14 16 / 53%); }
+.phg .ph-sem-dialog h2 { margin: 0; font-size: 19px; font-weight: 650; }
+.phg .ph-sem-dialog p { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 9px 0; overflow-wrap: anywhere; }
+.phg .ph-sem-dialog section { border-top: 1px solid var(--line); margin-top: 15px; padding-top: 15px; }
+.phg .ph-sem-dialog progress { width: 100%; height: 6px; margin: 4px 0 12px; accent-color: var(--link); }
+.phg .ph-sem-dialog .ph-sem-toggle { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.phg .ph-sem-dialog .ph-sem-actions { flex-wrap: wrap; margin-top: 10px; }
+.phg .ph-sem-actions > input { flex: 1; min-width: 150px; }
+.phg .ph-sem-hits { font-size: 13px; color: var(--body); overflow-wrap: anywhere; }
+.phg .ph-sem-open { font-size: 12px; font-variant-numeric: tabular-nums; }
+.phg .ps-swap-intents { display: flex; flex-wrap: wrap; gap: 6px; }
+.phg .ps-swap-intents button { font-size: 12px; min-height: 28px; padding: 3px 9px; }
+.phg .ps-sem-summary { min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.phg .ph-sem-composer { flex-wrap: wrap; }
+.phg .ps-library .ph-sem-composer input { flex-basis: min(180px, 100%); }

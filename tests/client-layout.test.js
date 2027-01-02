@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 
-async function createClient({ home = false, modelStatus = { mode: 'vision' }, outdated = false, raw = false, rawSet = false, visible, supportedCount } = {}) {
+async function createClient({ home = false, modelStatus = { mode: 'vision' }, outdated = false, raw = false, rawSet = false, visible, supportedCount, semanticSearch, center, tasks = [] } = {}) {
   const source = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
   const states = [], previews = [], delayedOriginals = [], analyses = [];
-  let cursor = 0, renderReal, translations; let effects = [];
+  let cursor = 0, renderReal, translations, desk = 'light'; let effects = [];
   const hold = { original: false, raw: false };
   const decodes = [];
   const originalIds = () => previews.filter(request => request.size === 'full').map(request => request.assetId);
@@ -34,6 +34,7 @@ async function createClient({ home = false, modelStatus = { mode: 'vision' }, ou
     locale: { register(id, locales) { translations = locales.zh; return () => {}; }, bind: () => key => translations[key] || key },
     get: () => ({ rpc: { call: async (_path, _method, args, signal) => {
       if (args.method === 'modelStatus') return { ok: true, value: modelStatus };
+      if (args.method === 'semanticSearch') return { ok: true, value: await semanticSearch(args, signal) };
       if (args.method === 'getReviews') return { ok: true, value: { reviews: [] } };
       if (args.method === 'analyze') {
         analyses.push(args);
@@ -41,7 +42,7 @@ async function createClient({ home = false, modelStatus = { mode: 'vision' }, ou
       }
       if (args.method === 'listTasks') return outdated
         ? { ok: false, error: { code: 'UNKNOWN_METHOD', message: 'Unknown Photograph operation.' } }
-        : { ok: true, value: { tasks: [] } };
+        : { ok: true, value: { tasks } };
       if (args.method === 'decodeRaw') {
         const request = { signal, assetId: args.assetId };
         decodes.push(request);
@@ -49,6 +50,8 @@ async function createClient({ home = false, modelStatus = { mode: 'vision' }, ou
         return { ok: true, value: { mime: 'image/jpeg', size: 'decoded', width: 3000, height: 4000, source: 'raw', dataUrl: 'data:image/jpeg;base64,/9j/decoded' } };
       }
       previews.push(args);
+      if (args.method === 'savedThumbnail') return { ok: true, value: {
+        dataUrl: 'data:image/jpeg;base64,/9j/' + args.assetId + (args.detail ? '/edited-detail' : '/edited-thumb') } };
       if (args.assetId === 'panorama' && args.size === 'thumbnail') return { ok: false, error: { code: 'PHOTO_ERROR' } };
       if (args.size === 'full' && hold.original) await new Promise(resolve => delayedOriginals.push({ resolve, signal, assetId: args.assetId }));
       return { ok: true, value: { mime: 'image/jpeg', size: args.size, dataUrl: 'data:image/jpeg;base64,/9j/' + args.assetId + '/' + args.size } };
@@ -100,8 +103,8 @@ async function createClient({ home = false, modelStatus = { mode: 'vision' }, ou
   const viewport = { ids: visible ?? names, moveTo: ids => observer.moveTo(ids) };
   const render = () => {
     cursor = 0; effects = []; deps = [];
-    const tree = renderReal({ data, onSaved() {}, onModalChange() {} });
-    tree.props.ref.current = { querySelector: () => null,
+    const tree = renderReal({ data, desk, setDesk: value => { desk = value; }, onSaved() {}, onModalChange() {}, semantic: semanticSearch && { ready: true } });
+    tree.props.ref.current = { querySelector: selector => selector === '.phg-center' ? center ?? null : null,
       querySelectorAll: () => viewport.ids.map(id => ({ dataset: { thumbnail: id } })), focus() {} };
     return tree;
   };
@@ -206,6 +209,106 @@ await test('rapid scrolling skips queued reads, releases images and reuses recen
   assert.match(images()[0], /portrait\/thumbnail$/);
 });
 
+await test('photo surfaces avoid animated hover backgrounds and expensive cover filters', async () => {
+  const css = await fs.readFile(new URL('../src/client/workflow.css', import.meta.url), 'utf8');
+  const studio = await fs.readFile(new URL('../src/client/studio.css', import.meta.url), 'utf8');
+  assert.match(css, /:not\(\[role=switch\], \.phg-thumb,[^)]*\.ph-film-button/);
+  assert.match(css, /:is\(button,select,summary\)\s*\{\s*transition:\s*none/);
+  assert.doesNotMatch(studio, /\.ph-film-button:hover[^{}]*\{[^}]*filter:/);
+});
+
+await test('only saved standalone edits change gallery previews; grid and viewer independently switch sources', async () => {
+  const task = (id, assetId, options = {}) => ({ id, name: id, revision: 5, currentId: 'v', direct: true,
+    assetIds: [assetId], versions: [{ id: 'v', items: [{ assetId }] }],
+    photoEdits: { [assetId]: { saved: { exposure: 0.3 }, savedEngine: 'art-camera', savedAt: 'one' } }, ...options });
+  const { render, classes, button, settle, runChangedEffects, photos, previews, mainImages, view, live } =
+    await createClient({ tasks: [task('saved', 'landscape'), task('selection', 'portrait', { direct: false }),
+      task('stale', 'portrait', { stale: true }), task('unsaved', 'panorama', { photoEdits: { panorama: { messages: [{}] } } })] });
+  const first = () => classes(render(), 'phg-thumb')[0];
+  render(); runChangedEffects(); await settle();
+  assert.equal(classes(render(), 'phg-edited').length, 1);
+  assert.ok(photos(first())[0].props.src.endsWith('/edited-thumb'));
+  assert.equal(previews.filter(p => p.method === 'savedThumbnail').length, 1);
+  const request = previews.find(p => p.method === 'savedThumbnail');
+  assert.equal(request.engine, 'art-camera');
+  assert.equal(request.taskId, 'saved');
+  assert.equal(request.settings, undefined);
+  button(render(), '显示原图').props.onClick();
+  assert.ok(photos(first())[0].props.src.endsWith('/landscape/thumbnail'));
+  assert.ok(classes(render(), 'phg-edited')[0].children.includes('已修 · 原图'));
+  button(render(), '显示已修').props.onClick();
+  first().props.onDoubleClick();
+  await settle();
+  assert.ok(mainImages(view())[0].props.src.endsWith('/edited-detail'));
+  button(view(), '查看原图').props.onClick();
+  await settle();
+  assert.ok(mainImages(view())[0].props.src.endsWith('/landscape/full'));
+  button(view(), '查看已修').props.onClick();
+  await settle();
+  assert.ok(mainImages(view())[0].props.src.endsWith('/edited-detail'));
+  assert.equal(live.size, 1);
+  assert.ok(photos(first())[0].props.src.endsWith('/edited-thumb'));
+});
+
+await test('detail follows the desk and switching palettes keeps the open image, zoom and metadata', async () => {
+  const { render, view, classes, button, mainImages, originalIds, settle } = await createClient();
+  const tone = () => render().props['data-desk'];
+  classes(render(), 'phg-thumb')[0].props.onDoubleClick();
+  await settle();
+  assert.equal(tone(), 'light');
+  const src = mainImages(view())[0].props.src;
+  classes(view(), 'pv-info')[0].props.onClick();
+  classes(view(), 'pv-zoom')[0].children.at(-1).props.onClick();
+  button(view(), '切换为深色').props.onClick();
+  assert.equal(tone(), 'dark');
+  assert.equal(classes(view(), 'phg-evidence').length, 1);
+  assert.equal(classes(view(), 'pv-canvas')[0].props['data-zoomed'], true);
+  assert.equal(mainImages(view())[0].props.src, src);
+  assert.deepEqual(originalIds(), ['landscape']);
+  button(view(), '关闭大图').props.onClick();
+  assert.equal(tone(), 'dark');
+  assert.ok(button(render(), '切换为浅色'));
+});
+
+await test('mounted edited cards keep their cached image when a long gallery evicts it', async () => {
+  const source = await fs.readFile(new URL('../src/client/output.js', import.meta.url), 'utf8');
+  let state;
+  const { OutputThumbnail, savedPreviewKey } = vm.runInNewContext(source + '\n({OutputThumbnail,savedPreviewKey})', {
+    h: (type, props) => ({ type, props }), useEffect: () => {}, useRef: () => ({}),
+    useState: init => [state ??= typeof init === 'function' ? init() : init, () => {}],
+  });
+  const props = { task: { id: 'saved', revision: 1, photoEdits: { a: { savedAt: '1', saved: { exposure: 1 } } } },
+    pictures: { cache: new Map() }, assetId: 'a', scanId: 's', versionId: 'v1', engine: 'quick', say: zh => zh };
+  props.pictures.cache.set(savedPreviewKey(props), 'preview');
+  assert.equal(OutputThumbnail(props).props.src, 'preview');
+  props.pictures.cache.clear();
+  assert.equal(OutputThumbnail(props).props.src, 'preview');
+  props.task.photoEdits.a.savedAt = '2';
+  assert.equal(OutputThumbnail(props).props.src, undefined, 'do not reuse the old preview for another edit');
+});
+
+await test('gallery keeps navigation, search and filters together above scrollable groups', async () => {
+  const center = { scrollTop: 0 };
+  const { render, classes, button } = await createClient({ center });
+  const controls = () => classes(render(), 'ps-library-tools')[0];
+  for (const name of ['ps-library-top', 'phg-composer', 'phg-commands']) {
+    assert.equal(classes(controls(), name).length, 1);
+  }
+  assert.equal(classes(controls(), 'phg-group').length, 0);
+  center.scrollTop = 5600;
+  button(render(), '筛选条件').props.onClick();
+  assert.equal(classes(controls(), 'phg-filters').length, 1);
+  assert.equal(center.scrollTop, 5600, 'opening filters keeps the browsing position');
+  button(render(), '仅 JPEG').props.onClick();
+  assert.equal(center.scrollTop, 0, 'new results start at the first matching photo');
+  center.scrollTop = 1200;
+  button(render(), '建议记录').props.onClick();
+  assert.equal(center.scrollTop, 0, 'review history is brought into view');
+  const css = await fs.readFile(new URL('../src/client/studio.css', import.meta.url), 'utf8');
+  assert.match(css, /\.ps-library-tools\s*\{[^}]*position:\s*sticky;\s*top:\s*0;/);
+  assert.match(css, /\.phg-group-head\s*\{[^}]*top:\s*var\(--gallery-tools-height\)/);
+});
+
 await test('large album summary distinguishes the loaded sample from all supported files', async () => {
   const { render, classes } = await createClient({ supportedCount: 1503 });
   const [title] = classes(render(), 'ps-library-title');
@@ -298,6 +401,30 @@ await test('review budget defaults to quick, respects image opt-out and does not
   await submit();
   assert.equal(analyses[2].withImages, false);
   assert.equal(analyses[2].reviewMode, 'quick');
+});
+
+await test('local scene hits stay ranked, work without a model provider and never submit AI requests', async () => {
+  const { render, classes, button, walk, analyses, settle } = await createClient({
+    modelStatus: { mode: 'missing' },
+    semanticSearch({ assetIds, query }) {
+      assert.deepEqual([...assetIds], ['landscape', 'portrait', 'panorama']);
+      assert.equal(query, '海边的灯塔');
+      return { ids: ['portrait', 'landscape'], compared: 3 };
+    },
+  });
+  const input = () => walk(render(), n => n.props['aria-label'] === '筛选照片')[0].props;
+  input().onChange({ target: { value: '海边的灯塔' } });
+  await button(render(), '按画面搜').props.onClick();
+  await settle();
+  const labels = () => classes(render(), 'phg-thumb').map(item => item.props['aria-label']);
+  assert.deepEqual(labels(), ['portrait.JPG', 'landscape.JPG']);
+  button(render(), '退出搜图').props.onClick();
+  assert.equal(labels().length, 3);
+  input().onKeyDown({ key: 'Enter', preventDefault() {} });
+  await settle();
+  button(render(), '用这批照片创作').props.onClick();
+  assert.match(JSON.stringify(classes(render(), 'ph-range-trigger')[0].children), /2 张照片/);
+  assert.equal(analyses.length, 0);
 });
 
 await test('gallery search stays local, hands off a frozen subset, and preserves image opt-out', async () => {

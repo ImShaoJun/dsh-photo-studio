@@ -93,7 +93,7 @@ function LoadingGallery({ stream, count, total, ready, desk, exit }) {
         onClick: () => { explore(); open([id], { sequence: ids }); } }, thumbnailView(item)),
       h('div', { className: 'phg-caption ps-clip' }, item.name));
   }
-  return h('section', { className: 'phg-real ps-stream', ref: root, tabIndex: -1 },
+  return h('section', { className: 'phg-real ps-stream', 'data-desk': desk, ref: root, tabIndex: -1 },
     h('header', { className: 'phg-row phg-between phg-bar', inert: viewer ? '' : undefined },
       h('strong', { className: 'ps-clip' }, stream.name),
       row('', h('span', { role: 'status' }, progress), proceed()),

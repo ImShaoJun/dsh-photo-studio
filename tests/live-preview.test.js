@@ -36,6 +36,56 @@ const editor = await readFile(new URL('../src/client/retouch.js', import.meta.ur
 const plan = await readFile(new URL('../src/client/edit-plan.js', import.meta.url), 'utf8');
 const sequenceUI = await readFile(new URL('../src/client/sequence.js', import.meta.url), 'utf8');
 
+test('editing separator captures only its own drag, coalesces updates and resets independently of the photo', () => {
+  const panelWidth = { current: null };
+  let current, captured, writes = 0, pending = null;
+  const separator = vm.runInNewContext(editor + '\nEditorSeparator', {
+    h: (_, props) => props, useEffect() {}, useRef: value => ({ current: value }),
+    requestAnimationFrame(callback) { assert.equal(pending, null); pending = callback; return 1; },
+    cancelAnimationFrame() { pending = null; },
+  })({ panelWidth, say: cn => cn });
+  const node = separator.ref.current = {
+    dataset: {}, nextElementSibling: { get offsetWidth() { return panelWidth.current ?? 438; } },
+    parentElement: { clientWidth: 1600, style: {
+      setProperty(key, value) { assert.equal(key, '--pe-panel-width'); current = value; writes++; },
+      removeProperty(key) { assert.equal(key, '--pe-panel-width'); current = undefined; },
+    } },
+    setPointerCapture(id) { captured = id; }, hasPointerCapture: id => id === captured,
+    releasePointerCapture() { captured = null; },
+  };
+  const event = (clientX, pointerId = 1) => ({ currentTarget: node, button: 0, clientX, pointerId });
+  separator.onPointerMove(event(100));
+  assert.equal(pending, null);
+  separator.onPointerDown(event(950));
+  separator.onPointerMove(event(450, 2));
+  assert.equal(pending, null);
+  separator.onPointerMove(event(900));
+  separator.onPointerMove(event(750));
+  assert.equal(writes, 0);
+  pending(); pending = null;
+  assert.equal(writes, 1);
+  assert.equal(current, '638px');
+  separator.onPointerUp(event(730));
+  assert.equal(captured, null);
+  assert.equal(current, '658px');
+  separator.onPointerDown(event(730));
+  separator.onPointerMove(event(900));
+  separator.onPointerCancel(event(900));
+  assert.equal(current, '658px');
+  assert.equal(pending, null);
+  const key = key => separator.onKeyDown({ currentTarget: node, key, preventDefault() {}, stopPropagation() {} });
+  key('ArrowRight');
+  assert.equal(current, '648px');
+  key('Home');
+  assert.equal(current, '320px');
+  node.parentElement.clientWidth = 790;
+  key('End');
+  assert.equal(current, '429px');
+  separator.onDoubleClick();
+  assert.equal(current, undefined);
+  assert.equal(panelWidth.current, null);
+});
+
 test('sync review follows film order, uses the target’s own before values, and does not count failed loads', () => {
   const state = [];
   let cursor;

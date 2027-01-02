@@ -1,4 +1,4 @@
-.phg .phg-center:has(.ps-shell[data-desk="light"]),
+.phg .phg-real[data-desk="light"],
 .phg {
   /* Neutral canvases keep the photo as the strongest color on screen.
      Body copy, secondary information and controls have separate contrast. */
@@ -20,13 +20,14 @@
   --inactive: #ebebe9;
   --on-inactive: #60605d;
   --mat: #ebebeb;
+  --photo-surround: #eeefef;
   --indicator: #b36929;
   --elevation: 0 1px 3px rgb(0 0 0 / .04), 0 6px 18px rgb(0 0 0 / .035);
   --warn: #905200;
   --error: #b12235;
   color-scheme: light;
 }
-.phg, .phg .phg-center:has(.ps-shell[data-desk]) {
+.phg, .phg .phg-real[data-desk] {
   color: var(--body);
   background: var(--paper);
 }
@@ -42,7 +43,7 @@
   min-height: 0;
   overflow: hidden;
 }
-.phg .phg-center:has(.ps-shell[data-desk="dark"]),
+.phg .phg-real[data-desk="dark"],
 .phg[data-tone="dark"] {
   color-scheme: dark;
   --paper: #171717;
@@ -63,6 +64,7 @@
   --inactive: #323231;
   --on-inactive: #ababaa;
   --mat: #242424;
+  --photo-surround: #101010;
   --indicator: #ecb678;
   --elevation: 0 2px 4px rgb(0 0 0 / .12), 0 10px 26px rgb(0 0 0 / .15);
   --warn: #ffce8c;
@@ -85,7 +87,7 @@
   padding: 5px 11px;
 }
 .phg button, .phg select { cursor: pointer; font-weight: 500; }
-.phg button:where(:not([role=switch])):hover:not(:disabled) { background: var(--wash); }
+.phg button:where(:not([role=switch], .phg-thumb, .pr-print, .ps-frame, .ph-film-button, .po-frame, .pe-film-shot, .pe-sync-shot)):hover:not(:disabled) { background: var(--wash); }
 .phg :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .phg .phg-primary {
   background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 650;
@@ -104,9 +106,11 @@
 .phg .phg-composer button.phg-quiet:disabled { color: var(--on-inactive); background: var(--inactive); border-color: var(--line); }
 .phg button:disabled :is(.ps-word,svg) { color: inherit; }
 .phg :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--accent); }
-@media (prefers-reduced-motion: no-preference) {
-  .phg :is(button,select,summary) { transition: color .12s, background-color .12s, border-color .12s, box-shadow .12s; }
-}
+/* A pointer crossing a contact sheet shouldn't animate every photo it passes.
+   Keep instantaneous control feedback and the existing selection outlines. */
+.phg :is(button,select,summary) { transition: none; }
+.phg button img, .phg button .phg-sample, .phg .phg-thumb > * { pointer-events: none; }
+.phg .phg-real-card, .phg button.phg-thumb:enabled { cursor: default; }
 .phg .phg-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; }
 .phg .phg-between { justify-content: space-between; }
 .phg .phg-muted { color: var(--muted); }
@@ -201,6 +205,14 @@
 }
 .phg .phg-thumb[aria-pressed="true"] .phg-tick { background: var(--accent); color: var(--on-accent); }
 .phg .phg-tick { top: 8px; right: 8px; border-radius: 50%; width: 21px; height: 21px; border: 1px solid #ffffffae; }
+.phg .phg-edited {
+  position: absolute; top: 8px; left: 8px; padding: 2px 7px; border-radius: 4px;
+  background: #152725ed; color: #d5f9ea; font-size: 12px; line-height: 17px; font-weight: 600;
+}
+.phg .phg-thumb .phg-edit-fallback {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: #10101088; color: white; font-size: 12px;
+}
 .phg .phg-flag { bottom: 7px; left: 7px; border-radius: 5px; padding: 3px 6px; }
 .phg .phg-flag[data-mark="candidate"] svg { color: #ffd277; fill: currentColor; }
 .phg .phg-flag[data-mark="reject"] svg { color: #ffb6ba; }
@@ -268,7 +280,7 @@
   --panel: var(--dsw-alias-bg-layer-2, #212121);
   --ink: var(--dsw-alias-label-primary, #faf9f7);
 }
-.phg .ps-shell[data-desk] {
+.phg .phg-real[data-desk] {
   --dsw-alias-label-primary: var(--ink);
   --dsw-alias-label-tertiary: var(--muted);
   --dsw-alias-label-primary-foreground: var(--on-accent);

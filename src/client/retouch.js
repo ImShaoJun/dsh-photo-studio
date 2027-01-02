@@ -169,7 +169,88 @@ function artInstaller(target) {
   }
 }
 
-function PhotoEditor({ data, task, version, item, position, title, draft, strength = 'natural', values, askPhoto, save, sequence, rendering, originalThumbnail, switching,
+// Resize the layout directly, without re-rendering the editor or asking ART
+// to develop the image again. The last width survives switching photographs.
+function EditorSeparator({ panelWidth, say }) {
+  const handle = useRef(null), drag = useRef(null), frame = useRef(null);
+  const min = 320;
+  const limit = width => Math.min(860, width - 361);
+  function describe() {
+    const node = handle.current;
+    if (!node?.offsetWidth) return;
+    const pane = node.nextElementSibling.offsetWidth;
+    node.setAttribute('aria-valuemin', min);
+    node.setAttribute('aria-valuemax', limit(node.parentElement.clientWidth));
+    node.setAttribute('aria-valuenow', pane);
+    node.setAttribute('aria-valuetext', say('修图面板宽 ' + pane + ' 像素', 'Editing panel width ' + pane + ' pixels'));
+  }
+  useEffect(() => {
+    if (!handle.current) return;
+    describe();
+    const observer = new ResizeObserver(describe);
+    observer.observe(handle.current.parentElement);
+    observer.observe(handle.current.nextElementSibling);
+    return () => {
+      observer.disconnect();
+      if (frame.current != null) cancelAnimationFrame(frame.current);
+    };
+  }, []);
+  function resize(value, max) {
+    const grid = handle.current.parentElement;
+    panelWidth.current = value == null ? null : Math.round(Math.max(min, Math.min(max, value)));
+    if (value == null) grid.style.removeProperty('--pe-panel-width');
+    else grid.style.setProperty('--pe-panel-width', panelWidth.current + 'px');
+  }
+  function finish(event, cancel = false) {
+    const start = drag.current;
+    if (!start || start.id !== event.pointerId) return;
+    drag.current = null;
+    if (frame.current != null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    if (cancel) resize(start.previous, start.max);
+    else if (start.moved) resize(start.width + start.x - event.clientX, start.max);
+    const node = event.currentTarget;
+    delete node.dataset.dragging;
+    if (node.hasPointerCapture(start.id)) node.releasePointerCapture(start.id);
+  }
+  return h('div', { className: 'pe-resize', ref: handle, role: 'separator', tabIndex: 0,
+    'aria-orientation': 'vertical', 'aria-label': say('调整修图面板宽度', 'Resize editing panel'),
+    title: say('左右拖动调整面板宽度，双击恢复默认', 'Drag to resize. Double-click to reset.'),
+    onPointerDown: event => {
+      if (event.button !== 0 || drag.current) return;
+      const node = event.currentTarget;
+      node.setPointerCapture(event.pointerId);
+      drag.current = { id: event.pointerId, x: event.clientX, width: node.nextElementSibling.offsetWidth,
+        previous: panelWidth.current, max: limit(node.parentElement.clientWidth) };
+      node.dataset.dragging = 'true';
+    },
+    onPointerMove: event => {
+      const start = drag.current;
+      if (!start || start.id !== event.pointerId) return;
+      start.moved = true;
+      start.next = start.width + start.x - event.clientX;
+      if (frame.current == null) frame.current = requestAnimationFrame(() => {
+        frame.current = null;
+        if (drag.current === start) resize(start.next, start.max);
+      });
+    },
+    onPointerUp: event => finish(event), onPointerCancel: event => finish(event, true),
+    onLostPointerCapture: event => finish(event, true),
+    onDoubleClick: () => resize(null),
+    onKeyDown: event => {
+      if (drag.current || event.ctrlKey || event.metaKey || event.altKey) return;
+      const node = event.currentTarget, width = node.nextElementSibling.offsetWidth;
+      const step = event.shiftKey ? 40 : 10, max = limit(node.parentElement.clientWidth);
+      const keys = { ArrowLeft: width + step, ArrowRight: width - step, Home: min, End: max, Enter: null };
+      if (!Object.hasOwn(keys, event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      resize(keys[event.key], max);
+    },
+  });
+}
+
+function PhotoEditor({ data, task, version, item, position, title, draft, strength = 'natural', values, askPhoto, save, sequence, rendering, originalThumbnail, switching, panelWidth,
   patch, back, backLabel, pending, feedback, controls, missing, say, word, deskButton, artVersion, engine, before,
   guided, allowed, busy, planAction, cancelPlan, paused, editing, input, camera,
   artTarget, hideArtHelp, setHideArtHelp, refreshArt }) {
@@ -185,7 +266,15 @@ function PhotoEditor({ data, task, version, item, position, title, draft, streng
   const [trial, setTrial] = useState(null);
   const [zoom, setZoom] = useState(null);
   const [frame, setFrame] = useState({}), [reference, setReference] = useState({});
-  const [retry, setRetry] = useState(0), [split, setSplit] = useState(50);
+  const [retry, setRetry] = useState(0);
+  const split = useRef(50), comparisonSlider = useRef(null);
+  function setSplit(value) {
+    split.current = value;
+    const input = comparisonSlider.current;
+    if (!input) return;
+    input.value = value;
+    input.parentElement.style.setProperty('--pe-position', value / 100);
+  }
   const [compare, setCompare] = useState(''), [problem, setProblem] = useState('');
   const [pinned, setPinned] = useState(null);
   const [returnEdit, setReturnEdit] = useState(null);
@@ -642,7 +731,7 @@ function PhotoEditor({ data, task, version, item, position, title, draft, streng
         setZoom(zoom ? null : { x, y });
       },
       style: {
-        '--pe-position': split / 100, '--pe-ratio': frame.ratio || 1, '--pe-zoom': scale,
+        '--pe-position': split.current / 100, '--pe-ratio': frame.ratio || 1, '--pe-zoom': scale,
         '--pe-x': zoom?.x ?? .5, '--pe-origin': zoom ? (zoom.x * 100) + '% ' + (zoom.y * 100) + '%' : 'center',
       } },
       available && h(EditFrame, { key: engine, base, art, tone, frameKey: key, retry, report: receiveFrame,
@@ -661,7 +750,7 @@ function PhotoEditor({ data, task, version, item, position, title, draft, streng
         h('span', { role: 'status', className: 'pe-tag', 'data-state': previewState, 'aria-atomic': true },
           previewState === 'done' ? word('check', statusText) : statusText),
       showSplit && h('i', { className: 'pe-divider', 'aria-hidden': true }),
-      showSplit && h('input', { type: 'range', min: 0, max: 100, value: split, className: 'pe-split',
+      showSplit && h('input', { type: 'range', min: 0, max: 100, defaultValue: split.current, ref: comparisonSlider, className: 'pe-split',
         'aria-label': say('拖动对比调整前后', 'Slide to compare edits'), onChange: e => setSplit(+e.target.value) })),
     available && row('phg-between pe-output',
       button(word('zoom', zoom ? say('还原全图', 'Fit image') : say('放大细节', 'Zoom in')),
@@ -725,7 +814,8 @@ function PhotoEditor({ data, task, version, item, position, title, draft, streng
       h('strong', { title }, task.direct ? title : position + ' · ' + title),
       h('span', { className: 'ps-note', role: 'status' }, hiddenDraft ? say('预览前有未保存调整', 'Earlier edit unsaved') :
         dirty ? say('调整未保存', 'Unsaved preview') :
-        entry.saved ? say('已保存到当前任务', 'Saved in this task') : say('原片只读', 'Read only')),
+        entry.saved ? task.direct ? say('已保存 · 图库显示已修', 'Saved · shown in gallery') :
+          say('已保存到当前任务', 'Saved in this task') : say('原片只读', 'Read only')),
       row('pe-file-actions',
         deskButton,
         available && button(word('save', task.direct ? say('保存调整', 'Save adjustments') : say('保存到任务', 'Save to task')),
@@ -741,7 +831,8 @@ function PhotoEditor({ data, task, version, item, position, title, draft, streng
           { className: dirty ? 'pe-export' : 'phg-primary', disabled: disabled || !!hiddenDraft || (dirty && !ready),
             title: say('预览已确认的整组照片，再下载 ZIP。', 'Preview the confirmed set before downloading the ZIP.') }))),
     installHelp,
-    h('div', { className: 'pe-grid' }, left,
+    h('div', { className: 'pe-grid', style: panelWidth?.current ? { '--pe-panel-width': panelWidth.current + 'px' } : undefined }, left,
+      h(EditorSeparator, { panelWidth, say }),
       h('div', { className: 'pe-right' },
         row('pe-heading',
           h('h2', null, task.direct ? say('独立修图', 'Standalone edit') : say('单张修图', 'Edit photo')),

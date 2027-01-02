@@ -1,6 +1,7 @@
 import { descriptor } from './grouping.js';
 import { isPhoto } from '../shared/tasks.js';
 import { samplePreview } from './analysis.js';
+import { alternatives } from './semantic-selection.js';
 
 const NEIGHBORS = 24, RESULTS = 6;
 const JPEG_PREFIX = 'data:image/jpeg;base64,';
@@ -22,7 +23,7 @@ function neighbors(rows, target, excluded) {
     .slice(0, NEIGHBORS);
 }
 
-export async function similarPhotos(album, args, preview, signal) {
+export async function similarPhotos(album, args, preview, signal, semantic) {
   const { assetId, assetIds, excludeIds = [] } = args;
   const demo = album.scanId === 'sample';
   if (!demo) signal = AbortSignal.any([signal, album.controller.signal]);
@@ -35,6 +36,19 @@ export async function similarPhotos(album, args, preview, signal) {
   if (!scope.has(assetId) || scope.size !== rows.length || rows.some(row => !row || !isPhoto(row)) ||
       excludeIds.some(id => !scope.has(id))) invalid('照片重复或不在当前选片范围内。');
   const target = byId.get(assetId);
+  if (!demo && semantic && ['similar', 'burst', 'different'].includes(args.strategy)) {
+    const snapshot = await semantic.snapshot(album, rows, signal);
+    if (snapshot?.photos.has(assetId) || args.strategy === 'burst') {
+      const photos = snapshot?.photos ?? new Map();
+      const exclusions = new Set([...excludeIds, assetId]);
+      const matches = alternatives(rows, assetId, exclusions, { photos, strategy: args.strategy }, RESULTS);
+      for (const row of [target, ...matches]) await semantic.validate(album, row, signal);
+      snapshot?.signal.throwIfAborted();
+      return { assetIds: matches.map(row => row.assetId), compared: photos.size,
+        strategy: args.strategy, partial: snapshot?.partial ?? false };
+    }
+    if (args.strategy === 'different') return { assetIds: [], compared: 0, strategy: 'different' };
+  }
   const candidates = neighbors(rows, target, new Set(excludeIds));
 
   async function read(row) {

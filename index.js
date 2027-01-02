@@ -1,6 +1,6 @@
 import { openLibrary } from './src/host/local-library.js';
 import { createPhotoBackend } from './src/host/backend.js';
-import { advisePhoto, focusPhotos, describePhotos, visualModelKey, modelStatus, analyzePhotos, attachThumbnail, selectPhotos } from './src/host/analysis.js';
+import { advisePhoto, focusPhotos, describePhotos, visualModelKey, modelStatus, analyzePhotos, attachThumbnail, selectPhotos, planSelection } from './src/host/analysis.js';
 import { createRpcHandler } from './src/host/transport.js';
 import { PHOTO_GROUPS, PHOTO_PAIRS } from './src/shared/photo-index.js';
 import { MARKS } from './src/shared/assets.js';
@@ -26,6 +26,7 @@ export async function apply(ctx) {
     store: unit, library, modelStatus: () => modelStatus(ctx), reviewStore: reviewUnit, taskStore: taskUnit,
     advisePhoto: input => advisePhoto(ctx, input),
     focusPhotos: input => focusPhotos(ctx, input),
+    planSelection: input => planSelection(ctx, input),
     modelKey: () => visualModelKey(ctx), describePhotos: input => describePhotos(ctx, input),
     analyzePhotos: input => analyzePhotos(ctx, input), selectPhotos: input => selectPhotos(ctx, input),
   });

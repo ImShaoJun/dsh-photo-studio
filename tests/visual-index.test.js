@@ -91,6 +91,10 @@ async function setup(t, size = 6, overrides = {}) {
 test('direct editing creates no empty task, persists one saved project and opens it after reauthorization', async t => {
   const f = await setup(t, 2);
   const [a,b] = f.ids();
+  const file = path.join(f.folder, 'file-1.jpg');
+  const originalBytes = await fs.readFile(file);
+  const sourceThumbnail = async () => (await f.call({ method: 'preview', assetId: b, size: 'thumbnail' })).dataUrl;
+  const initialPreview = await sourceThumbnail();
   const open = assetId => f.call({ method: 'openSinglePhoto', assetId });
   const list = async () => (await f.call({ method: 'listTasks' })).tasks;
   await assert.rejects(f.agent({ method: 'openSinglePhoto', assetId: a }), { code: 'FORBIDDEN' });
@@ -111,6 +115,13 @@ test('direct editing creates no empty task, persists one saved project and opens
   assert.equal(reopened.task.id, task.id);
   assert.equal(reopened.task.photoEdits[b].saved.exposure, .55);
   assert.equal(reopened.task.confirmedId, null);
+  const proof = { ...req, method: 'savedThumbnail', revision: reopened.task.revision, engine: 'quick' };
+  const edited = await f.call(proof);
+  assert.notEqual(edited.dataUrl, initialPreview);
+  assert.equal((await f.call({ ...proof, settings: { exposure: -2 } })).dataUrl, edited.dataUrl);
+  assert.equal(await sourceThumbnail(), initialPreview);
+  assert.deepEqual(await fs.readFile(file), originalBytes);
+  await assert.rejects(f.agent(proof), { code: 'FORBIDDEN' });
   assert.equal(f.calls.length, 0);
 });
 

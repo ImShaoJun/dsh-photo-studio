@@ -1,15 +1,5 @@
-/* Cover the entire plugin pane. Keep the photo on a neutral surround in either DSH theme. */
+/* The viewer is a sibling of the gallery, so both inherit the desk palette. */
 .phg .phg-modal {
-  --paper: #141414;
-  --panel: #202020;
-  --ink: #f5f5f4;
-  --muted: #bdbdbb;
-  --on-inactive: #aaaaa8;
-  --on-accent: #171717;
-  --line: #383838;
-  --accent: #f3f2ef;
-  --wash: #333333;
-  --error: #ffb6ac;
   --gutter: clamp(14px, 2vw, 32px);
   position: absolute;
   inset: 0;
@@ -18,7 +8,6 @@
   flex-direction: column;
   background: var(--paper);
   color: var(--ink);
-  color-scheme: dark;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   container: viewer / inline-size;
@@ -41,7 +30,7 @@
 .phg .phg-modal button > span { display: inline-flex; gap: 6px; align-items: center; }
 .phg .phg-modal button:disabled { color: var(--on-inactive); opacity: 1; }
 .phg .phg-modal button:is([aria-expanded="true"], [aria-pressed="true"]) { color: var(--on-accent); background: var(--accent); }
-.phg .phg-modal button:is([aria-expanded="true"], [aria-pressed="true"]):hover:not(:disabled) { background: #fff; }
+.phg .phg-modal button:is([aria-expanded="true"], [aria-pressed="true"]):hover:not(:disabled) { background: var(--accent-hover); }
 .phg .phg-views { display: flex; flex: 1; min-height: 0; }
 .phg .phg-view { display: flex; flex-direction: column; min-width: 0; flex: 1; container: pane / inline-size; }
 .phg .pv-head, .phg .pv-compare, .phg .pv-bottom {
@@ -55,7 +44,9 @@
 .phg .pv-head, .phg .pv-compare { min-height: 54px; }
 .phg .pv-compare { border-bottom: 1px solid var(--line); }
 .phg .pv-compare button:first-child { justify-self: start; }
-.phg .pv-compare button:last-child { justify-self: end; }
+.phg .pv-compare-tools { justify-self: end; justify-content: end; }
+.phg .pv-head { border-bottom: 1px solid var(--line); }
+.phg .pv-bottom { border-top: 1px solid var(--line); }
 .phg .pv-title, .phg .pv-tools, .phg .pv-zoom, .phg .pv-progress, .phg .pv-picks {
   display: flex;
   align-items: center;
@@ -63,6 +54,7 @@
   min-width: 0;
 }
 .phg .pv-title { gap: 12px; }
+.phg .pv-title .pv-load { flex: none; white-space: nowrap; }
 .phg .pv-title strong, .phg .pv-meta > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .phg .phg-modal .pv-back { margin-inline-start: -6px; }
 .phg .pv-back + strong { padding-left: 16px; border-left: 1px solid var(--line); }
@@ -78,20 +70,20 @@
 }
 .phg .pv-tools .pv-copy { margin-left: -10px; }
 .phg .pv-menu, .phg .pv-copy-status {
-  position: fixed; z-index: 50; color: #fff; background: #242424; border: 1px solid #494949;
+  position: fixed; z-index: 50; color: var(--ink); background: var(--panel); border: 1px solid var(--control-line);
   box-shadow: 0 6px 22px #0003; border-radius: 8px; font-size: 13px;
 }
 .phg .pv-copy-status { position: absolute; bottom: 98px; left: 50%; transform: translateX(-50%); max-width: 90%; padding: 8px 15px; overflow-wrap: anywhere; pointer-events: none; }
 .phg .pv-menu { display: grid; width: min(190px, 96vw); padding: 5px; }
 .phg .pv-menu button { justify-content: start; text-align: left; color: inherit; background: transparent; padding: 6px 12px; border: 0; }
-.phg .pv-menu button:is(:focus-visible,:hover):not(:disabled) { background: #414141; color: #fff; }
+.phg .pv-menu button:is(:focus-visible,:hover):not(:disabled) { background: var(--wash); color: var(--ink); }
 .phg .pv-zoom { gap: 0; }
 .phg .pv-zoom button:nth-child(2) { min-width: 53px; font-size: 12px; }
 .phg .pv-info { position: relative; }
 .phg .pv-info::before { content: ""; position: absolute; height: 16px; width: 1px; left: -9px; background: var(--line); }
 
 .phg .pv-body, .phg .pv-stage { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; }
-.phg .pv-stage { background: #090909; overflow: hidden; }
+.phg .pv-stage { background: var(--photo-surround); overflow: hidden; }
 .phg .pv-loading { margin: auto; color: var(--muted); animation: pv-wait .23s step-end; }
 @keyframes pv-wait { from { opacity: 0; } to { opacity: 1; } }
 .phg .pv-canvas {
@@ -118,13 +110,14 @@
   width: 40px;
   height: 40px;
   padding: 0;
-  border: 1px solid #ffffff18;
-  background: #252525cc;
+  border: 1px solid var(--control-line);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  box-shadow: 0 2px 8px #0001;
   color: var(--ink);
 }
 .phg .pv-prev { left: var(--gutter); }
 .phg .pv-next { right: var(--gutter); }
-.phg .pv-stage .pv-arrow:disabled { opacity: 1; background: #171717db; color: var(--on-inactive); }
+.phg .pv-stage .pv-arrow:disabled { opacity: .65; background: var(--inactive); color: var(--on-inactive); }
 
 .phg .pv-bottom { padding-block: 12px; min-height: 72px; }
 .phg .pv-meta { display: grid; gap: 3px; min-width: 0; }
@@ -152,21 +145,22 @@
 .phg .pv-strip .phg-thumb-placeholder::after { content: "···"; font-size: 14px; }
 .phg .pv-bottom > :last-child { grid-column: -2; justify-self: end; }
 .phg .pv-picks { gap: 2px; }
-.phg .pv-picks button[data-mark="candidate"][aria-pressed="true"] { background: #403421; color: #ffdb8b; }
-.phg .pv-picks button[data-mark="reject"][aria-pressed="true"] { background: #402524; color: #ffc1b6; }
+.phg .pv-picks button[data-mark="candidate"][aria-pressed="true"] { background: var(--selected); color: var(--warn); }
+.phg .pv-picks button[data-mark="reject"][aria-pressed="true"] { background: var(--selected); color: var(--error); }
 .phg .pv-picks button[data-mark="unmarked"]:not([aria-pressed="true"]) { margin-left: 4px; color: var(--ink); }
 .phg .pv-bottom .ps-viewer-tools { min-width: 0; max-width: 100%; margin: 0; }
 .phg .pv-bottom .ps-viewer-tools > div { flex-wrap: nowrap; overflow: auto; scrollbar-width: thin; }
 .phg .pv-bottom .ps-viewer-tools strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
 .phg .pv-bottom .ps-viewer-tools button, .phg .pv-raw button, .phg .pv-missing button { background: var(--line); color: var(--accent); }
-.phg .pv-bottom .ps-pick-view button:not(:disabled) { background: #fafafa; color: #171717; padding-inline: 13px; }
+.phg .pv-bottom .ps-pick-view button:not(:disabled) { background: var(--accent); color: var(--on-accent); padding-inline: 13px; }
 .phg .pv-status {
   position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); pointer-events: none;
-  background: #222222ee; color: var(--ink); padding: 6px 16px; border-radius: 20px;
+  background: var(--panel); color: var(--ink); box-shadow: var(--elevation); padding: 6px 16px; border-radius: 20px;
   overflow-wrap: anywhere;
 }
 
 .phg .phg-evidence {
+  border-left: 1px solid var(--line);
   width: min(290px, 100%); flex: none; background: var(--panel); padding: 14px 20px 22px;
   overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; overflow-wrap: anywhere;
 }

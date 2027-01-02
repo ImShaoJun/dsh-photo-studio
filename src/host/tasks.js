@@ -311,15 +311,20 @@ export function createTaskActions({ store, runReview, scope, transact, fail, saf
     if (!discussing && args.slot != null && task.count === task.assetIds.length) invalid('没有其他照片可替换。');
     running.add(task.id);
     try {
+      const localSearch = !fromCurrent && args.withImages === true && args.reviewMode !== 'full' &&
+        album !== sampleAlbum && args.localSearch?.enabled === true ? args.localSearch : undefined;
+      const quickSwap = !fromCurrent && args.slot != null && !args.fullRange && args.reviewMode !== 'full';
+      const nearby = quickSwap && replacementRange(task, args.slot, album.byAsset);
+      const fallbackIds = quickSwap && localSearch && nearby.length < task.assetIds.length ? nearby : undefined;
       const ids = fromCurrent ? active.items.map(item => item.assetId)
-        : args.slot != null && !args.fullRange && args.reviewMode !== 'full' ? replacementRange(task, args.slot, album.byAsset) : task.assetIds;
+        : quickSwap && !fallbackIds ? nearby : task.assetIds;
       if (args.previousSlot != null) ids.push(prior.assetId);
       const allowed = new Set(ids);
       const rows = ids.map(id => album.byAsset.get(id));
       const withImages = args.withImages === true;
       guard(album, signal);
       const report = await runReview(album, args.visualPlan, {
-        reviewMode: args.reviewMode,
+        reviewMode: args.reviewMode, localSearch, fallbackIds,
         preference: typeof args.preference === 'string' ? args.preference.trim().slice(0, 600) : '',
         task: candidate, rows, request, slot: args.slot, previousSlot: args.previousSlot, editable: slots, discussing, withImages, signal, demo: album === sampleAlbum,
         sampled: !!album.snapshot?.truncated,
@@ -332,7 +337,7 @@ export function createTaskActions({ store, runReview, scope, transact, fail, saf
       guard(album, signal);
       const details = {
         source: 'ai', request, summary: text(report?.summary, 4000), model: report.model,
-        coverage: report.review, shortlist: report.shortlist, rangeCount: rows.length, usedPreference: !!args.preference,
+        coverage: report.review, shortlist: report.shortlist, rangeCount: report.review?.total ?? rows.length, usedPreference: !!args.preference,
         ...(report.reused != null && { reused: report.reused }), inspected: report.inspected, slot: args.slot ?? null, withImages, fromCurrent,
       };
       let next;

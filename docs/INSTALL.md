@@ -4,16 +4,43 @@
 
 第一次试用可以只看内置的海边样片。你不需要先准备私人照片，也不需要把模型密钥填进插件。
 
+## 使用市场预构建包
+
+在 DSH 插件页选择「添加插件」，粘贴下方完整地址。安装完成后启用「照片工作台」。如果之前使用本地目录安装，继续使用原来的方式更新即可，无需重复安装。
+
+```text
+https://github.com/ImShaoJun/dsh-photo-studio/releases/latest/download/dsh-plugin-photograph.tgz
+```
+
+这个包从同一版本的三个原生 ZIP 组装，包含 Windows x64、macOS arm64 和 macOS x64 所需的预编译依赖。直接安装仓库源码可能触发 pnpm 的构建脚本限制。建议使用上面的预构建包，也可以按下文安装单平台 ZIP。两种方式均不含可选的 Chinese-CLIP 权重与 ART。
+
 ## 1. 准备环境
 
 | 项目 | 要求 |
 | --- | --- |
-| 宿主 | DeepSeek Harness 桌面版，插件 0.30.0 声明支持 `>=0.2.2-rc.5 <0.5.0-0` |
+| 宿主 | DeepSeek Harness 桌面版，插件 0.32.4 声明支持 `>=0.2.2-rc.5 <0.5.0-0` |
 | 离线包 | Windows x64、macOS arm64 或 x64，包含插件运行依赖。接收者无需安装 Git、Node.js 或 npm |
 | 源码安装 | Windows 或 macOS、Node.js 24.4 以上的 24.x 版本、随 Node.js 安装的 npm。用 Git 获取源码时还需要 Git |
 | 照片 | 示例图库随插件提供。可选择电脑或外接硬盘上的照片文件夹 |
 | 模型 | 本地浏览、筛选、手动选片无需模型。AI 选片使用 DSH 默认模型，附图需要模型支持图像输入 |
 | 精修（可选） | 已安装 [ART](https://artraweditor.github.io/) 时可直接使用本机 ART-cli。不使用 ART 也能用 JPEG 快速预览、手动调整和导出 |
+
+### 本地搜图模型
+
+插件包包含对应平台的 ONNX Runtime，模型单独安装。Windows x64、Apple 芯片 Mac 和 Intel Mac 使用相同的权重与词表。请先开启工作台本地缓存。约需 720 MiB 存放模型，重装时还需要相同大小的临时空间。
+
+- **在线安装**　在工作台点「本地搜图 → 下载并启用」。下载器只访问固定的 Hugging Face 模型资源及其分发地址，遵循宿主进程的 HTTP_PROXY、HTTPS_PROXY 和 NO_PROXY 环境设置。不会发送照片、文件路径或搜索词。下载过程中可以关闭弹窗继续浏览，或点「取消安装」。
+- **离线安装**　把下表三个文件按原名放在同一文件夹。点「导入本地模型」选中该文件夹，也可以粘贴绝对路径。下载和导入都会检查大小和 SHA-256。工作台只复制这三个文件到当前配置的模型目录。请使用表中对应的版本，其他同名文件无法通过检查。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| [cn_clip_vision.onnx](https://huggingface.co/felixdu/chinese-clip-vit-base-patch16-onnx/resolve/47080d16c631d8416d2e6b155c59f8fd2c322e98/cn_clip_vision.onnx) | `980020bf226e528a202de26c6a6186df125b74c612b09cfcd797a082e046b628` |
+| [cn_clip_text.onnx](https://huggingface.co/felixdu/chinese-clip-vit-base-patch16-onnx/resolve/47080d16c631d8416d2e6b155c59f8fd2c322e98/cn_clip_text.onnx) | `5ddc2d8971b09acda8063048003d18cca9b587f089a1c0a4df7d35624bd0fcea` |
+| [vocab.txt](https://huggingface.co/OFA-Sys/chinese-clip-vit-base-patch16/resolve/36e679e65c2a2fead755ae21162091293ad37834/vocab.txt) | `45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c` |
+
+图文模型来自 [OFA-Sys Chinese-CLIP](https://huggingface.co/OFA-Sys/chinese-clip-vit-base-patch16)，使用 [felixdu 的 ONNX 转换版](https://huggingface.co/felixdu/chinese-clip-vit-base-patch16-onnx)。存放位置随配置区分，位于 Windows 的 `%LOCALAPPDATA%\DSH-Photograph` 或 macOS 的 `~/Library/Caches/DSH-Photograph` 下。系统清理本地缓存文件后可能需要重新导入。
+
+开发验证可运行 `npm run test:semantic -- "/模型目录的绝对路径"`。显式传 `--download` 代替路径时会下载一次模型。测试在临时目录中用海岸样片验证编码、排序、重启、清理，不读取用户图库。在原生机器运行 `npm run package:offline` 时，设置 `PHOTOGRAPH_TEST_CLIP` 为绝对路径或 `--download` 可在解压后的包中运行相同测试。手动触发 GitHub Actions 时可勾选 `test_clip`。
 
 ### 使用 ART
 
@@ -59,7 +86,7 @@ Get-ChildItem -Path "$env:ProgramFiles\ART\*\ART-cli.exe"
 3. 复制这个文件夹的完整路径，例如 `D:\Plugins\dsh-plugin-photograph`，直接去第 3 步。不需要运行 npm。安装后也请保留整个文件夹。
 
 ```powershell
-$zip = 'dsh-plugin-photograph-0.30.0-win32-x64.zip'
+$zip = 'dsh-plugin-photograph-0.32.4-win32-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -TotalCount 1).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw '校验失败' }
 '校验通过'

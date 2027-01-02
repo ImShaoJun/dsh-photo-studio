@@ -16,6 +16,9 @@ node_modules/
 *.log
 coverage/
 *.tgz
+*.onnx
+*.sqlite*
+vocab.txt
 .DS_Store
 Thumbs.db
 
@@ -50,3 +53,5 @@ Thumbs.db
 *.[wW][aA][vV]
 *.[mM][pP]3
 !src/client/sample-atlas.jpg
+!.github/assets/search-ui.jpg
+!.github/assets/icon-192.png

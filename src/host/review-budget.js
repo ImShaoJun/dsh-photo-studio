@@ -1,9 +1,10 @@
 import { QUICK_LIMIT, DETAIL_LIMIT, MAX_SELECTION, taskVersion, reviewLimits } from '../shared/tasks.js';
 import { groupShoot } from '../shared/grouping.js';
+import { alternatives, retrieve, semanticPicks } from './semantic-selection.js';
 
 // Collapse bursts first, then compare nearby burst representatives. A sharp
 // alternate stays available for a more careful review, even if it lost locally.
-export function localGroups(rows, features, task, withImages) {
+export function localGroups(rows, features, task, withImages, relevance) {
   const byId = new Map(rows.map(r => [r.assetId, r]));
   const liked = new Set(task?.likedIds);
   const tried = new Set(task?.versions.flatMap(v => v.items.map(p => p.assetId)));
@@ -12,6 +13,10 @@ export function localGroups(rows, features, task, withImages) {
     (tried.has(row.assetId) ? 500 : 0) + (features.get(row.assetId)?.score ?? -100);
   const score = new Map(rows.map(row => [row.assetId, weight(row)]));
   const order = (a, b) => score.get(b.assetId) - score.get(a.assetId);
+  // Apply semantic evidence to every frame before selecting a representative.
+  // Keep explicit human preferences dominant, and quality as a tie breaker.
+  const adjusted = row => score.get(row.assetId) + (relevance?.get(row.assetId) ?? 0) * 850;
+  const withinGroup = relevance?.size ? (a, b) => adjusted(b) - adjusted(a) : order;
   const sorted = [...rows].sort((a, b) => (b.capturedAt || '').localeCompare(a.capturedAt || '') || a.name.localeCompare(b.name));
   function clusters(input, mode) {
     const map = new Map();
@@ -25,12 +30,12 @@ export function localGroups(rows, features, task, withImages) {
       if (!bins.has(id)) bins.set(id, []);
       bins.get(id).push(byId.get(row.assetId));
     }
-    return [...bins.values()].map(group => group.sort(order));
+    return [...bins.values()].map(group => group.sort(withinGroup));
   }
   const bursts = clusters(sorted, 'burst');
   const members = new Map(bursts.map(group => [group[0].assetId, group]));
   const groups = clusters(bursts.map(g => g[0]), 'similar')
-    .map(group => group.flatMap(row => members.get(row.assetId)).sort(order));
+    .map(group => group.flatMap(row => members.get(row.assetId)).sort(withinGroup));
   return { groups, order, score };
 }
 
@@ -83,23 +88,61 @@ function expand(first, members, priorities, required) {
   return selected;
 }
 
-export function createReviewRunner({ visualIndex, readFeatures, focusPhotos, modelKey, marksFor }) {
+export function createReviewRunner({ visualIndex, readFeatures, focusPhotos, modelKey, marksFor, semantic, planSelection }) {
   return async function review(album, plan, options, decide) {
-    const { rows, signal, task, onProgress, withImages } = options;
+    const { signal, task, onProgress, withImages, localSearch, fallbackIds } = options;
+    let rows = options.rows;
     const mode = options.reviewMode ?? 'quick';
     if (!['quick', 'fine', 'full'].includes(mode)) throw new Error('请选择有效的选片方式。');
     if (mode === 'fine' && !withImages) throw new Error('精细选片需要查看缩略图。');
-    const limits = reviewLimits(mode, rows.length);
     const current = taskVersion(task);
     const required = new Set(current?.items.map(item => item.assetId));
-    let first = rows, final = rows, groups, expanded = 0, report;
-    const needsFocus = mode === 'fine' && limits.first > 0;
     const route = modelKey?.();
     if (plan && withImages && plan.model !== route) {
       throw Object.assign(new Error('模型已切换，请刷新并重新核对选片范围。'), { code: 'STALE_ANALYSIS' });
     }
+    const guard = () => {
+      signal.throwIfAborted();
+      if (route && modelKey() !== route) throw new Error('模型已切换，请重新核对选片范围。');
+    };
+    const eligible = localSearch && semantic && withImages === true && !options.demo && !options.discussing &&
+      mode !== 'full' && (rows.length > (mode === 'fine' ? DETAIL_LIMIT : QUICK_LIMIT) || fallbackIds);
+    let retrieval;
+    if (eligible) {
+      guard();
+      try { retrieval = await retrieve(semantic, planSelection, album, options, guard); }
+      catch (error) {
+        guard();
+        if (error.name === 'AbortError') throw error;
+        // Missing or damaged local resources cannot expand the upload budget.
+      }
+      guard();
+    }
+    const marks = task && !options.demo && mode !== 'full' && (eligible || rows.length > DETAIL_LIMIT) ? await marksFor(album) : {};
+    if (retrieval) {
+      rows = rows.map(row => ({ ...row, mark: row.mark ?? marks[row.assetId] }))
+        .filter(row => row.mark !== 'reject' || required.has(row.assetId));
+      if (!rows.length) throw new Error('没有可选的照片，请检查「不选」标记。');
+    }
+    if (fallbackIds) {
+      const picked = current.items.map(item => item.assetId);
+      const allowed = new Set(picked);
+      if (retrieval) {
+        for (const row of alternatives(rows, picked[options.slot], required, retrieval, 24, task)) allowed.add(row.assetId);
+      }
+      // Keep unindexed alternatives eligible without undoing a deliberate
+      // request for a different scene by adding the same frames back.
+      for (const id of fallbackIds) {
+        if (allowed.size >= picked.length + 24) break;
+        if (retrieval?.strategy !== 'different' || !retrieval.photos.has(id)) allowed.add(id);
+      }
+      rows = rows.filter(row => allowed.has(row.assetId));
+      if (rows.length <= picked.length) throw new Error('没有符合当前条件的备选照片。');
+    }
+    const limits = reviewLimits(mode, rows.length);
+    const needsFocus = mode === 'fine' && limits.first > 0;
+    let first = rows, final = rows, groups, expanded = 0, report;
     if (mode !== 'full' && (rows.length > QUICK_LIMIT || needsFocus)) {
-      const marks = task && !options.demo ? await marksFor(album) : {};
       const source = rows.map(row => ({ ...row, mark: row.mark ?? marks[row.assetId] }));
       const features = new Map();
       if (withImages) {
@@ -117,19 +160,16 @@ export function createReviewRunner({ visualIndex, readFeatures, focusPhotos, mod
       }
       signal.throwIfAborted();
       if (withImages && !features.size) throw new Error('范围内的缩略图无法读取，请检查文件或改用索引。');
-      const local = localGroups(source, features, task, withImages);
+      const local = localGroups(source, features, task, withImages, retrieval?.relevance);
       groups = local.groups;
-      first = representatives(source, groups, required, local.score, local.order,
-        Math.max(desiredCount(options), required.size + 1));
+      const goal = Math.max(desiredCount(options), required.size + 1);
+      first = retrieval ? semanticPicks(source, groups, required, local, retrieval, goal)
+        : representatives(source, groups, required, local.score, local.order, goal);
     }
-    const guard = () => {
-      signal.throwIfAborted();
-      if (route && modelKey() !== route) throw new Error('模型已切换，请重新核对选片范围。');
-    };
     guard();
     const subset = candidates => ({
-      ...options, rows: candidates, sampled: options.sampled || candidates.length !== rows.length,
-      sourceCount: rows.length,
+      ...options, rows: candidates, sampled: options.sampled || candidates.length !== options.rows.length,
+      sourceCount: options.rows.length,
     });
     if (mode !== 'fine') {
       final = first;
@@ -157,11 +197,16 @@ export function createReviewRunner({ visualIndex, readFeatures, focusPhotos, mod
     }
     guard();
     const allowed = new Set(final.map(row => row.assetId));
-    if (!options.discussing && final.length < rows.length && report.items?.some(item => !allowed.has(item?.assetId))) {
+    if (!options.discussing && final.length < options.rows.length && report.items?.some(item => !allowed.has(item?.assetId))) {
       throw Object.assign(new Error('AI 选择了本轮候选之外的照片。'), { code: 'INVALID_TASK' });
     }
     const review = { mode, total: rows.length, first: first.length, final: final.length,
       expanded, groups: groups?.length, considered: first.length ? first.length + expanded : final.length };
-    return { ...report, review, shortlist: report.shortlist ?? (final.length < rows.length ? [...allowed] : undefined) };
+    if (retrieval) {
+      review.semantic = { ...retrieval.summary, candidates: first.map(row => row.assetId),
+        ...(mode === 'fine' && { detail: final.map(row => row.assetId) }) };
+    }
+    else if (eligible) review.fallback = true;
+    return { ...report, review, shortlist: report.shortlist ?? (final.length < options.rows.length ? [...allowed] : undefined) };
   };
 }

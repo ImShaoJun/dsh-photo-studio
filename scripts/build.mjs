@@ -10,6 +10,7 @@ export async function buildClient() {
     ['/* PHOTOGRAPH_PHOTO_INDEX */', 'src/shared/photo-index.js'],
     ['/* PHOTOGRAPH_PREVIEW_QUEUE */', 'src/shared/preview-queue.js'],
     ['/* PHOTOGRAPH_BRIEF */', 'src/shared/brief.js'],
+    ['/* PHOTOGRAPH_INTENT */', 'src/shared/selection-intent.js'],
     ['/* PHOTOGRAPH_MANIFEST */', 'src/shared/manifest.js'],
     ['/* PHOTOGRAPH_DELIVERY */', 'src/shared/delivery.js'],
     ['/* PHOTOGRAPH_ZIP */', 'src/shared/jpeg-zip.js'],
@@ -19,6 +20,7 @@ export async function buildClient() {
     ['/* PHOTOGRAPH_LIVE_PREVIEW */', 'src/shared/live-preview.js'],
     ['/* PHOTOGRAPH_TASKS */', 'src/shared/tasks.js'],
     ['/* PHOTOGRAPH_GROUP_UI */', 'src/client/groups.js'],
+    ['/* PHOTOGRAPH_SEMANTIC */', 'src/client/semantic.js'],
     ['/* PHOTOGRAPH_ASSISTANT */', 'src/client/assistant.js'],
     ['/* PHOTOGRAPH_HOME */', 'src/client/home.js'],
     ['/* PHOTOGRAPH_EDIT_PLAN */', 'src/client/edit-plan.js'],
@@ -39,7 +41,7 @@ export async function buildClient() {
     source = source.replace(marker, () => module.replace(/^export\s+(?=(?:(?:async\s+)?function|const|class|let)\b)/gm, ''));
   }
   const atlas = await readFile(new URL('src/client/sample-atlas.jpg', root));
-  const styles = await Promise.all(['workflow', 'studio', 'retouch', 'output', 'folder-picker', 'viewer', 'review', 'sequence'].map(name => read('src/client/' + name + '.css')));
+  const styles = await Promise.all(['workflow', 'studio', 'retouch', 'output', 'folder-picker', 'viewer', 'review', 'sequence', 'semantic'].map(name => read('src/client/' + name + '.css')));
   const css = styles.join('\n');
   source = source.replace('/* PHOTOGRAPH_ATLAS_URI */', () => JSON.stringify('data:image/jpeg;base64,' + atlas.toString('base64')));
   source = source.replace('/* PHOTOGRAPH_WORKFLOW_CSS */', () => JSON.stringify(css));

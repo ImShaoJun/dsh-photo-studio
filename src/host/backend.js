@@ -16,6 +16,7 @@ import { isPhoto } from '../shared/tasks.js';
 import { createTaskActions, TASK_METHODS } from './tasks.js';
 import { createReviewRunner } from './review-budget.js';
 import { createVisualIndex } from './visual-index.js';
+import { createSemanticIndex } from './semantic-index.js';
 import { installedArt } from './art.js';
 import { renderPhoto } from './retouch.js';
 import { samplePreview } from './analysis.js';
@@ -70,7 +71,7 @@ async function embeddedPreview(file, read, signal) {
 }
 
 // allowRoot is constructor-only for workspace fixtures; never accepted from wire or tool input.
-export function createPhotoBackend({ store, reviewStore = store, taskStore = store, allowRoot, library, modelStatus, modelKey, describePhotos, focusPhotos, io = fs, paths = path, analyzePhotos, selectPhotos, advisePhoto,
+export function createPhotoBackend({ store, reviewStore = store, taskStore = store, allowRoot, library, modelStatus, modelKey, describePhotos, focusPhotos, planSelection, io = fs, paths = path, analyzePhotos, selectPhotos, advisePhoto,
   detectArt = installedArt, art = detectArt(), rawDecoder = rawDecoderInstalled() ? decodeRaw : null } = {}) {
   let active = null, busy = false, chain = Promise.resolve();
   let rawJob = null, artSignal = null;
@@ -112,7 +113,18 @@ export function createPhotoBackend({ store, reviewStore = store, taskStore = sto
   }
   const reviews = createReviewActions({ store: reviewStore, scope, transact, fail, safeDirectory, checkedStat });
   const visualIndex = createVisualIndex({ library, modelKey, describePhotos, safeDirectory, checkedStat });
-  const runReview = createReviewRunner({ visualIndex, readFeatures, focusPhotos, modelKey, marksFor });
+  const semantic = library?.modelDir && createSemanticIndex({
+    library,
+    read(row, signal) {
+      cancelled(signal);
+      return thumbnail(active, active.tokens.get(active.snapshot.previews[row.assetId].token), signal);
+    },
+    async validate(scan, row, signal) {
+      await safeDirectory(scan.path, signal);
+      await checkedStat(scan, scan.tokens.get(scan.snapshot.previews[row.assetId].token).file);
+    },
+  });
+  const runReview = createReviewRunner({ visualIndex, readFeatures, focusPhotos, modelKey, marksFor, semantic, planSelection });
   let rendering = false;
   async function cameraSource(album, row, signal) {
     if (hasCameraPreview(row)) return album.tokens.get(album.snapshot.previews[row.assetId]?.token);
@@ -340,6 +352,7 @@ export function createPhotoBackend({ store, reviewStore = store, taskStore = sto
     artCache.clear();
     active = next;
     staged = null;
+    semantic?.start(active);
   }
   async function scan(args, caller, signal) {
     const resume = args.method === 'scanNext';
@@ -607,6 +620,7 @@ export function createPhotoBackend({ store, reviewStore = store, taskStore = sto
       signal.throwIfAborted();
       const previews = withImages === false || demo ? null : new Set(rows.filter(row => row.hasPreview).map(row => row.assetId));
       const report = await runReview(s, args.visualPlan, {
+        localSearch: args.asTask && args.localSearch?.enabled === true ? args.localSearch : undefined,
         reviewMode: args.reviewMode, preference: stylePreference(args), request: args.request.trim(),
         rows, demo, sampled: !demo && s.snapshot.truncated, withImages, signal,
         onProgress: progress => s.progress?.set('library', progress),
@@ -664,6 +678,22 @@ export function createPhotoBackend({ store, reviewStore = store, taskStore = sto
       return tasks.dispatch(args, signal);
     }
     switch (args.method) {
+      case 'semanticStatus':
+      case 'semanticAction':
+      case 'semanticSearch': {
+        requireOwner(caller);
+        if (!semantic) fail('UNAVAILABLE', 'Local search unavailable.');
+        if (args.method === 'semanticStatus') return semantic.status();
+        if (args.method === 'semanticSearch') return semantic.search(scope(args), args, signal);
+        if (args.scanId) scope(args);
+        let source;
+        if (args.op === 'import') {
+          source = validate(args.source);
+          await safeDirectory(source, signal);
+        }
+        cancelled(signal);
+        return semantic.action({ op: args.op, source });
+      }
       case 'librarySettings':
         requireOwner(caller);
         if (!library) fail('UNAVAILABLE', '本地设置不可用。');
@@ -675,14 +705,17 @@ export function createPhotoBackend({ store, reviewStore = store, taskStore = sto
         }
         if (args.update.clear || args.update.clearNotes || args.update.cache === false) visualIndex.clear();
         if (args.update.clear || args.update.cache === false) {
+          await semantic?.clear();
           artCache.clear();
           active?.cameraLooks.clear();
           thumbnailCache.clear();
           thumbnailBytes = 0;
         }
-        return library.update({ clearNotes: args.update.clearNotes === true, preference: args.update.preference,
+        const updated = await library.update({ clearNotes: args.update.clearNotes === true, preference: args.update.preference,
           editPreferences: args.update.editPreferences, cache: args.update.cache,
           forget: args.update.forget === true, clear: args.update.clear === true });
+        if (args.update.cache === true && !args.update.clear) semantic?.start(active);
+        return updated;
       case 'modelStatus': {
         requireOwner(caller);
         const status = await modelStatus?.() ?? { mode: 'unknown' };
@@ -712,7 +745,7 @@ export function createPhotoBackend({ store, reviewStore = store, taskStore = sto
       }
       case 'similarPhotos':
         requireOwner(caller);
-        return similarPhotos(args.scanId === 'sample' ? sample : scope(args), args, preview, signal);
+        return similarPhotos(args.scanId === 'sample' ? sample : scope(args), args, preview, signal, semantic);
       case 'aiProgress':
         requireOwner(caller);
         return { progress: scope(args).progress.get(args.taskId ?? 'library') ?? null };
@@ -731,6 +764,7 @@ export function createPhotoBackend({ store, reviewStore = store, taskStore = sto
     discardStaged();
     visualIndex.clear();
     active?.controller.abort();
+    await semantic?.close();
     thumbnailQueue.close();
     await Promise.allSettled([chain, rawJob, ...thumbnailJobs.values()]);
     active = null;

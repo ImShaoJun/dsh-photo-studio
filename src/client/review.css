@@ -83,13 +83,13 @@
 .phg .pr-inspector .pr-caption .ps-clip { width: 100%; }
 .phg .pr-inspector .pr-flags { margin: 0; }
 .phg .pr-enlarge {
-  position: relative; background: #101010; color: #fff; height: clamp(210px, 100cqh - 250px, 1000px);
+  position: relative; background: var(--photo-surround); color: var(--ink); height: clamp(210px, 100cqh - 250px, 1000px);
   display: grid; place-items: center; border-radius: 1px; overflow: hidden;
 }
-.phg .pr-enlarge .po-loading { color: #ddd; }
+.phg .pr-enlarge .po-loading { color: var(--muted); }
 .phg .pr-enlarge .pr-full { position: absolute; bottom: 12px; right: 12px; padding: 6px 9px; display: grid;
-  place-items: center; background: #151515b8; color: white; border: 1px solid #ffffff52; }
-.phg .pr-enlarge .pr-full:hover { background: #292929; }
+  place-items: center; background: var(--panel); color: var(--ink); border: 1px solid var(--control-line); }
+.phg .pr-enlarge .pr-full:hover { background: var(--wash); }
 .phg .pr-controls { position: sticky; bottom: 0; z-index: 3; background: var(--paper); border-top: 1px solid var(--line); margin-top: 0; }
 .phg .pr-controls { display: flex; flex-direction: column; }
 .phg .pr-drawer { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }

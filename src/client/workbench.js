@@ -38,6 +38,7 @@ window.__ModuleLoader__.load({
     /* PHOTOGRAPH_LIVE_PREVIEW */
     /* PHOTOGRAPH_TASKS */
     /* PHOTOGRAPH_BRIEF */
+    /* PHOTOGRAPH_INTENT */
     /* PHOTOGRAPH_MANIFEST */
     /* PHOTOGRAPH_DELIVERY */
     /* PHOTOGRAPH_ZIP */
@@ -200,6 +201,9 @@ window.__ModuleLoader__.load({
         }
         function batchStatus({ stage, batch, batches }, withImages) {
           const zh = t('localeCode') === 'zh';
+          if (stage === 'index') return zh ? '正在等待本地分析完成…' : 'Waiting for local indexing…';
+          if (stage === 'intent') return zh ? 'AI 正在拆解创作要求，仅发送文字…' : 'Planning the search with text only…';
+          if (stage === 'semantic') return zh ? '正在本机按画面寻找候选…' : 'Finding matching scenes locally…';
           if (stage === 'local') return (zh ? '本地归组' : 'Grouping locally') + ' · ' + batch + ' / ' + batches;
           if (stage === 'focus') return zh ? 'AI 正在挑选值得展开的组…' : 'Selecting priority groups…';
           if (stage === 'detail') return zh ? '正在用大缩略图复核入围照片…' : 'Reviewing larger previews…';
@@ -256,6 +260,7 @@ window.__ModuleLoader__.load({
           }
         }
         /* PHOTOGRAPH_GROUP_UI */
+        /* PHOTOGRAPH_SEMANTIC */
         /* PHOTOGRAPH_ASSISTANT */
         /* PHOTOGRAPH_HOME */
         /* PHOTOGRAPH_EDIT_PLAN */
@@ -274,8 +279,9 @@ window.__ModuleLoader__.load({
             () => theme?.getTheme?.()?.active?.colorScheme ?? 'light',
           );
           const [data, setData] = useState(() => openedDirectory);
-          // Keep the light table independent of the host theme and the album.
-          const [desk, setDesk] = useState('dark');
+          // Follow DSH until the user chooses a different viewing background.
+          const [deskOverride, setDesk] = useState(null);
+          const desk = deskOverride ?? (tone === 'dark' ? 'dark' : 'light');
           const [viewer, setViewer] = useState(false);
           const [settings, setSettings] = useState(null);
           const [overviewError, setOverviewError] = useState('');
@@ -296,6 +302,7 @@ window.__ModuleLoader__.load({
             return value;
           }
           const folders = useFolderPicker(setData, !data, settings, update, tone);
+          const semantic = useSemantic(settings, data?.scanId === 'sample' ? undefined : data?.scanId);
           useEffect(() => {
             const controller = new AbortController();
             void update(undefined, controller.signal).catch(() => {});
@@ -328,17 +335,17 @@ window.__ModuleLoader__.load({
             h(LoadingGallery, { key: folders.loaded.stream.scanId, ...folders.loaded, desk, exit: folders.exitPreview }));
           return h('section', { className: 'phg', 'data-tone': tone },
             h('style', null, css),
-            h('div', { className: 'phg-shell', inert: folders.dialog ? '' : undefined },
+            h('div', { className: 'phg-shell', inert: folders.dialog || semantic.dialog ? '' : undefined },
               h('header', { className: 'phg-row phg-between phg-bar', inert: viewer ? '' : undefined },
                 row('', h(Icon, { size: 18 }), h('strong', { className: 'phg-brand' }, t('title')),
                   data && h('span', { className: 'phg-scope phg-muted', title: data.path },
-                    demo ? t('demo') : t('readOnly'))),
+                    demo ? t('demo') : t('readOnly')), semantic.trigger),
                 data && row('', (!demo || openedDirectory) && button(t('localeCode') === 'zh' ? '工作台首页' : 'Studio home', dashboard, { className: 'ps-link pw-home' }),
                   button(demo ? back : t('demo'), demo ? (openedDirectory ? () => setData(openedDirectory) : dashboard) : openSample, { className: 'phg-quiet' }),
                   folders.trigger)),
-              data ? h(RealWorkbench, { key: data.scanId, data, settings, update, desk, setDesk, onSaved: saveSnapshot, onModalChange: setViewer })
+              data ? h(RealWorkbench, { key: data.scanId, data, settings, update, semantic, desk, setDesk, onSaved: saveSnapshot, onModalChange: setViewer })
                 : folderStart(folders, openSample, settings, update, overviewError)),
-            folders.dialog);
+            folders.dialog, semantic.dialog);
         }
 
         // One record per photo, shared by the grid, sidebar and filmstrip. Only mounted
@@ -466,9 +473,9 @@ window.__ModuleLoader__.load({
           [filters, collapsed, selected, marks, tasks, language, byId, total]);
         }
 
-        function RealWorkbench({ data, settings, update, onSaved, onModalChange, desk, setDesk }) {
+        function RealWorkbench({ data, settings, update, semantic = {}, onSaved, onModalChange, desk, setDesk }) {
           const demo = data.scanId === 'sample';
-          const assistant = usePhotoAssistant(settings, update, data);
+          const assistant = usePhotoAssistant(settings, update, data, semantic);
           const [direct, setDirect] = useState(false);
           const [rangeOpen, setRangeOpen] = useState(false);
           const [reviewChoice, setReviewChoice] = useState('quick');
@@ -484,8 +491,15 @@ window.__ModuleLoader__.load({
           const root = useRef(null), anchor = useRef(null);
           const savingRef = useRef(false), reviewsRevision = useRef(0);
           const byId = useMemo(() => new Map(data.index.map(item => [item.assetId, item])), [data.index]);
-          const base = useMemo(() => queryPhotoIndex(filters.pair === 'related' ? data.index : data.index.filter(isPhoto),
+          const filtered = useMemo(() => queryPhotoIndex(filters.pair === 'related' ? data.index : data.index.filter(isPhoto),
             marks, filters, assistant.notes), [data.index, marks, filters, assistant.notes]);
+          const scene = useSceneSearch(data, semantic, filtered, () => {
+            showFirstResult();
+            smart.change('');
+            setStatus('');
+            setCollapsedDates(new Set());
+          });
+          const base = scene.result;
           const smart = useShootGroups(data, base.rows, marks, ids => {
             anchor.current = null;
             setSelected(ids);
@@ -528,7 +542,7 @@ window.__ModuleLoader__.load({
             }
             setBrief(text);
           }
-          const byDate = !!smart.mode || filters.groupBy === 'date';
+          const byDate = !!smart.mode || (!scene.shown && filters.groupBy === 'date');
           const isCollapsed = group => byDate && collapsedDates.has(group.key);
           const allCollapsed = byDate && result.groups.length > 0 && result.groups.every(isCollapsed);
           const hasFilters = Object.entries(filters).some(([key, value]) => key !== 'groupBy' && value);
@@ -539,7 +553,13 @@ window.__ModuleLoader__.load({
 
           useEffect(() => { if (!demo) void refreshReviews(false); }, [data.scanId]);
 
+          function showFirstResult() {
+            const center = root.current?.querySelector('.phg-center');
+            if (center) center.scrollTop = 0;
+          }
           function setQuery(patch) {
+            showFirstResult();
+            scene.clear();
             if (smart.mode) smart.change('');
             setStatus('');
             setFilters(old => ({ ...old, ...patch }));
@@ -576,10 +596,11 @@ window.__ModuleLoader__.load({
             const request = brief.trim();
             setAnalysis({ state: 'running', request });
             try {
-              const value = await callHost({ method: 'analyze', reviewMode, asTask: true, rawOnly, scanId: data.scanId, request, filters: { groupBy: 'date' },
+              const localSearch = assistant.retrieval(offered, withImages, reviewMode, request);
+              const value = await callHost({ method: 'analyze', reviewMode, asTask: true, rawOnly, scanId: data.scanId, request, localSearch, filters: { groupBy: 'date' },
                 visualPlan: assistant.plan(offered, withImages && assistant.canAttach && imageCount > 0, direct),
                 assetIds: offered, preference: assistant.preference, withImages: assistant.canAttach && imageCount > 0 && withImages, ...(demo ? { sampleMarks: marks } : {}) }, signal,
-                (offered.length > AI_BATCH_SIZE || assistant.indexed && withImages && !direct && !demo)
+                (localSearch || offered.length > AI_BATCH_SIZE || assistant.indexed && withImages && !direct && !demo)
                   ? progress => setAnalysis({ state: 'running', request, progress }) : undefined);
               if (signal.aborted) return;
               setDirect(false);
@@ -757,7 +778,7 @@ window.__ModuleLoader__.load({
               }
               for (const record of visible.values()) record.release();
             };
-          }, [studio.viewKey, filters, smart.results, collapsedDates, filters.mark ? marks : null, showReviews, showReviews ? reviews : null,
+          }, [studio.viewKey, filters, smart.results, scene.shown, collapsedDates, filters.mark ? marks : null, showReviews, showReviews ? reviews : null,
             studio.home ? scopeRows : null, studio.home ? representatives : null]);
 
           function select(id, event) {
@@ -773,14 +794,22 @@ window.__ModuleLoader__.load({
           function renderCard(id, windowed = false) {
             const item = byId.get(id);
             const ratio = galleryRatio(item, demo);
+            const gallery = studio.gallery;
+            const saved = gallery.edits.get(id), edited = !gallery.originals && saved;
+            const original = thumbnailView(item);
+            const badge = t('localeCode') === 'zh' ? (edited ? '已修' : '已修 · 原图') : (edited ? 'Edited' : 'Edited · Original');
+            const inspect = () => { if (!studio.pickForEdit) open([id], { gallery }); };
             return h('article', { className: 'phg-real-card', key: id, style: { '--ratio': ratio },
-              onContextMenu: event => photoMenu(event, id) },
-              h('button', { type: 'button', className: 'phg-thumb', 'data-thumbnail': windowed ? undefined : id, 'aria-label': item.name,
+              onContextMenu: event => photoMenu(event, id, { gallery, edited: edited?.detail }) },
+              h('button', { type: 'button', className: 'phg-thumb', 'data-thumbnail': windowed ? undefined : id,
+                'aria-label': saved ? item.name + ' · ' + badge : item.name,
                 disabled: !!studio.pickForEdit && !isPhoto(item),
                 'aria-pressed': selectedIds.has(id), onClick: event => studio.pickForEdit ? studio.pickForEdit(id) : select(id, event),
-                onDoubleClick: () => { if (!studio.pickForEdit) open([id]); },
-                onKeyDown: event => { if (event.key === 'Enter' && !studio.pickForEdit) { event.preventDefault(); open([id]); } } },
-                thumbnailView(item), smart.results?.badges.has(id) && marks[id] !== 'reject' && h('span', { className: 'ps-representative' }, t('localeCode') === 'zh' ? '代表图' : 'Pick'), selectedIds.has(id) && h('span', { className: 'phg-tick' }, viewerIcon('keep', 14)),
+                onDoubleClick: inspect,
+                onKeyDown: event => { if (event.key === 'Enter' && !studio.pickForEdit) { event.preventDefault(); inspect(); } } },
+                edited ? h(OutputThumbnail, { ...edited.preview, alt: item.name, original }) : original,
+                saved && h('span', { className: 'phg-edited' }, badge),
+                smart.results?.badges.has(id) && marks[id] !== 'reject' && h('span', { className: 'ps-representative' }, t('localeCode') === 'zh' ? '代表图' : 'Pick'), selectedIds.has(id) && h('span', { className: 'phg-tick' }, viewerIcon('keep', 14)),
                 marks[id] && h('span', { className: 'phg-flag', 'data-mark': marks[id] }, viewerIcon(marks[id], 13), t(marks[id]))),
               row('phg-between phg-caption', h('strong', { title: item.name }, item.name),
                 h('span', { title: t(item.pair) }, item.pair === 'paired' ? 'RAW + JPEG' : t(item.pair))),
@@ -823,41 +852,60 @@ window.__ModuleLoader__.load({
                 setSelected(onlyGroup ? [] : group.assetIds);
               }, { className: 'ps-link', 'aria-label': action + ' ' + name }));
           }
-          function library() {
-            return h('div', { className: 'phg-content' },
-                h('div', { className: 'phg-intent' },
-                  h('div', { className: 'phg-composer' },
+          function library(navigation, singleMode) {
+            const zh = t('localeCode') === 'zh';
+            const canSearch = !demo && semantic.ready;
+            const sceneLabel = zh ? '按画面搜' : 'Find scenes';
+            const searchScene = () => scene.search(intent);
+            return h('div', { className: 'ps-library' },
+              h('header', { className: 'ps-library-tools' }, navigation, singleMode,
+                h('div', { className: 'phg-content phg-intent' },
+                  h('div', { className: 'phg-composer' + (canSearch ? ' ph-sem-composer' : '') },
                     viewerIcon('search'),
-                    h('input', { 'aria-label': t('intent'), placeholder: assistant.notes.size
+                    h('input', { 'aria-label': t('intent'), placeholder: canSearch ?
+                        (zh ? '搜文件名、日期或画面，例如「孩子在海边玩沙子」' : 'Filename, date or scene, e.g. kids on the beach') : assistant.notes.size
                         ? (t('localeCode') === 'zh' ? '搜文件名、日期或 AI 描述，例如「海边 逆光」' : 'Search filenames, dates or AI descriptions') : t('placeholder'), value: intent, maxLength: 500,
                       onChange: event => setIntent(event.target.value),
-                      onKeyDown: event => { if (event.key === 'Enter' && !event.nativeEvent?.isComposing) { event.preventDefault(); run(); } } }),
+                      onKeyDown: event => {
+                        if (event.key !== 'Enter' || event.nativeEvent?.isComposing) return;
+                        event.preventDefault();
+                        if (canSearch && intent.trim().length <= 200 && !routeIntent(intent) &&
+                            !/^\d{4}-\d{2}-\d{2}$/.test(intent.trim()) &&
+                            !filtered.rows.some(r => r.files.some(f => f.name.toLowerCase().includes(intent.trim().toLowerCase())))) void searchScene();
+                        else run();
+                      } }),
                     button(t('run'), run, { className: 'phg-quiet', title: t('intentHint'), disabled: !intent.trim() }),
+                    canSearch && button(scene.busy ? (zh ? '搜索中…' : 'Searching…') : sceneLabel, searchScene, {
+                      disabled: scene.busy || !intent.trim() || intent.trim().length > 200,
+                      title: zh ? '只在本机搜索当前筛选范围，最多 200 字' : 'Search current filters locally, up to 200 characters' }),
                     !studio.pickForEdit && !activeSelection.length && button(t('localeCode') === 'zh' ? '用这批照片创作' : 'Create with these photos',
                       () => studio.fromGallery(), { className: 'phg-primary ps-new',
-                        disabled: !studio.canCreate || analysis?.state === 'running' })),
+                        disabled: scene.busy || !studio.canCreate || analysis?.state === 'running' })),
                   row('phg-between phg-commands',
                     row('phg-tabs', ...['all', 'date', 'camera', 'pair'].map(key =>
-                      button(t('tab_' + key), () => setQuery({ groupBy: key, pair: '' }), { key, title: t(key), 'aria-pressed': !smart.mode && filters.groupBy === key && !filters.pair })),
-                      button(t('localeCode') === 'zh' ? '智能归组' : 'Smart groups', () => smart.change(smart.mode ? '' : 'event'),
+                      button(t('tab_' + key), () => setQuery({ groupBy: key, pair: '' }), { key, title: t(key), 'aria-pressed': !smart.mode && !scene.shown && filters.groupBy === key && !filters.pair })),
+                      button(t('localeCode') === 'zh' ? '智能归组' : 'Smart groups', () => { showFirstResult(); scene.clear(); smart.change(smart.mode ? '' : 'event'); },
                         { 'aria-pressed': !!smart.mode, disabled: !base.total }),
                       hasJpegOnly && button(t('jpeg-only'), () => setQuery({ groupBy: 'all', pair: 'jpeg-only' }), { 'aria-pressed': filters.pair === 'jpeg-only' })),
                     row('phg-actions',
+                      studio.galleryToggle,
+                      !demo && semantic.trigger,
                       byDate && result.groups.length > 1 && button(t(allCollapsed ? 'expandAll' : 'collapseAll'),
                         () => setCollapsedDates(allCollapsed ? new Set() : new Set(result.groups.map(group => group.key))), { title: t('foldHint') }),
                       filters.pair === 'jpeg-only' && hasJpegOnly && button(t('stage'), stage, { disabled: saving }),
                       history.length > 0 && button(t('undo'), () => persist(history.at(-1), true), { disabled: saving }),
                       button(t('filters'), () => setShowFilters(!showFilters), { 'aria-expanded': showFilters }),
                       button(pending ? t('pendingTitle') + ' · ' + pending : t('review'),
-                        () => { setShowReviews(!showReviews); if (!showReviews && !demo) void refreshReviews(); },
+                        () => { if (!showReviews) showFirstResult(); setShowReviews(!showReviews); if (!showReviews && !demo) void refreshReviews(); },
                         { 'aria-expanded': showReviews, title: t('reviewHint') }))),
-                  smart.toolbar(),
+                  scene.notice, smart.toolbar(),
                   hasFilters && button(t('clearFilters'), () => setQuery({ text: '', pair: '', camera: '', mark: '', dateFrom: '', dateTo: '' }),
                     { className: 'ps-link phg-reset' }),
                   showFilters && row('phg-filters', field('text', 'search'), listField('camera', 'device', cameras, value => value),
                     listField('pair', 'pair', PHOTO_PAIRS), listField('mark', 'mark', MARKS),
                     field('dateFrom', 'date'), field('dateTo', 'date')),
-                  filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo && h('p', { role: 'status', className: 'phg-error' }, t('invalidDates'))),
+                  filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo && h('p', { role: 'status', className: 'phg-error' }, t('invalidDates')))),
+              h('div', { className: 'phg-content' },
                 status && h('p', { className: 'phg-message', role: 'status' }, status),
                 showReviews && h('section', { 'aria-label': t('review') },
                   reviews.length > 0 && h('p', { className: 'phg-message' }, t('reviewHint')),
@@ -883,18 +931,25 @@ window.__ModuleLoader__.load({
                   total: result.total, byId, renderCard, retain: retainCard,
                   draw: grid => result.groups.map(group => h('section', { className: 'phg-group', key: group.key ?? 'unknown', 'data-folded': isCollapsed(group) || undefined },
                   byDate ? dateHeading(group)
-                  : filters.groupBy !== 'all' && h('h3', { className: 'phg-row phg-group-head' },
+                  : !scene.shown && filters.groupBy !== 'all' && h('h3', { className: 'phg-row phg-group-head' },
                     groupName(group.key), h('span', null, group.count, ' ', t('shots'), group.jpegOnly ? ' · ' + t('jpegCount').replace('{n}', group.jpegOnly) : '')),
                   !isCollapsed(group) && grid(group.assetIds))) }),
                 !studio.pickForEdit && activeSelection.length > 0 && row('phg-selection',
                   h('strong', null, activeSelection.length, ' ', t('selected')),
                   activeSelection.length <= 2 && button(t(activeSelection.length === 2 ? 'compare' : 'preview'),
-                    () => open(activeSelection), { className: studio.keepSelection ? 'phg-quiet' : 'phg-primary' }),
+                    () => open(activeSelection, { gallery: studio.gallery }), { className: studio.keepSelection ? 'phg-quiet' : 'phg-primary' }),
                   activeSelection.length === 1 && studio.singleAction(activeSelection[0]),
+                  canSearch && activeSelection.length === 1 && byId.get(activeSelection[0])?.hasPreview &&
+                    button(zh ? '以图搜图' : 'Find similar', () => {
+                      const id = activeSelection[0];
+                      setIntent('');
+                      void scene.search(byId.get(id).name, id);
+                    }, { disabled: scene.busy, title: zh ? '在当前筛选范围内查找相似画面' : 'Similar scenes in the filtered range' }),
                   ...markButtons(activeSelection), studio.keepSelection, studio.selectionAction(),
-                  button(t('clear'), () => setSelected([]), { className: 'phg-quiet' })));
+                  button(t('clear'), () => setSelected([]), { className: 'phg-quiet' }))));
           }
-          return h('section', { className: 'phg-real', 'data-sample': demo || undefined, ref: root, tabIndex: -1 },
+          return h('section', { className: 'phg-real', 'data-sample': demo || undefined, ref: root, tabIndex: -1,
+            'data-desk': studio.home && !viewer ? undefined : desk },
             h('main', { className: 'phg-center', inert: viewer ? '' : undefined }, studio.render(library, summary, {
               brief, editBrief, resetScope, rangeOpen, setRangeOpen, reviewMode, setReviewChoice, pool, dates, rawOnly, direct, setDirect, offered, imageCount, withImages, setWithImages,
               scopeRows, representatives, progress: smart.progress, issue: smart.issue, stop: smart.stop,

@@ -34,7 +34,7 @@
 .phg .po-proof[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; }
 .phg .po-proof::backdrop { background: rgb(0 0 0 / .65); }
 .phg .po-proof strong { font-size: 14px; overflow-wrap: anywhere; }
-.phg .po-inspect { display: grid; place-items: center; min-height: 0; background: #181818; color: white; border-radius: 7px; overflow: hidden; position: relative; }
+.phg .po-inspect { display: grid; place-items: center; min-height: 0; background: var(--photo-surround); color: var(--ink); border-radius: 7px; overflow: hidden; position: relative; }
 .phg .po-inspect img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .phg .po-frame .po-original, .phg .po-frame > img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .phg .po-loading { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--muted); }

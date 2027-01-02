@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, lstatSync, mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -33,6 +33,22 @@ function run(cwd, command, args) {
   execFileSync(command, args, { cwd, stdio: 'inherit', env: { ...process.env, NODE_PATH: '' } });
 }
 
+// ORT ships every OS and CPU in one npm archive. Trim only regular files
+// in the disposable stage. Never touch the developer's node_modules.
+function trimOnnx() {
+  const bin = join(stage, 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6');
+  for (const os of ['linux', 'win32', 'darwin']) for (const arch of ['arm64', 'x64']) {
+    if (os + '-' + arch === target) continue;
+    const dir = join(bin, os, arch);
+    assert.equal(realpathSync.native(dir), dir);
+    for (const file of readdirSync(dir)) {
+      const path = join(dir, file);
+      assert.ok(lstatSync(path).isFile());
+      unlinkSync(path);
+    }
+  }
+}
+
 // npm treats missing platform packages as optional. Check the actual native
 // bindings in the extracted archive rather than relying on a successful ci.
 function checkMacBinaries(plugin) {
@@ -42,6 +58,8 @@ function checkMacBinaries(plugin) {
     ['@img/sharp-' + target + '/lib', '.node'],
     ['@img/sharp-libvips-' + target + '/lib', '.dylib'],
     ['lightdrift-libraw/prebuilds/' + target, '.node'],
+    ['onnxruntime-node/bin/napi-v6/darwin/' + target.slice(7), '.node'],
+    ['onnxruntime-node/bin/napi-v6/darwin/' + target.slice(7), '.dylib'],
   ]) {
     const dir = join(root, subdir);
     const files = readdirSync(dir).filter(name => name.endsWith(suffix));
@@ -69,6 +87,7 @@ try {
   run(stage, process.execPath, [process.env.npm_execpath, 'ci', '--omit=dev', '--include=optional',
     ...(preview ? ['--os=darwin', '--cpu=' + target.slice(7)] : []),
     '--ignore-scripts', '--no-audit', '--no-fund']);
+  trimOnnx();
   run(stage, process.execPath, ['scripts/check.mjs']);
   if (mac) run(dirname(stage), '/usr/bin/ditto', ['-c', '-k', '--norsrc', '--keepParent', stage, zip]);
   else run(stage, tar, ['-a', '-cf', zip, '-C', dirname(stage), pkg.name]);
@@ -83,15 +102,20 @@ try {
   if (!preview) run(plugin, process.execPath, ['--input-type=module', '-e', [
     "import assert from 'node:assert/strict';",
     "import sharp from 'sharp';",
+    "import * as ort from 'onnxruntime-node';",
+    "assert.ok(ort.listSupportedBackends().some(x => x.name === 'cpu' && x.bundled));",
     "import { LibRaw } from 'lightdrift-libraw';",
     "import { apply } from './index.js';",
     "assert.equal(typeof apply, 'function');",
     "const {info} = await sharp('src/client/sample-atlas.jpg').resize(128).jpeg().toBuffer({resolveWithObject:true});",
     "assert.equal(info.width, 128);",
     "await new LibRaw().close();",
-    "console.log('PASS: offline plugin entry, thumbnail and RAW libraries.');",
+    "console.log('PASS: offline plugin entry, CPU inference, thumbnail and RAW libraries.');",
   ].join('\n')]);
   if (!preview) run(plugin, process.execPath, ['scripts/test.mjs']);
+  if (!preview && process.env.PHOTOGRAPH_TEST_CLIP) {
+    run(plugin, process.execPath, ['scripts/verify-semantic.mjs', process.env.PHOTOGRAPH_TEST_CLIP]);
+  }
 
   const digest = createHash('sha256').update(readFileSync(zip)).digest('hex');
   mkdirSync(join(root, 'dist'), { recursive: true });

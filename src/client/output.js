@@ -1,5 +1,5 @@
-// Keep task-specific previews out of the library and the AI description
-// cache. The host already checks membership, file signatures and revision.
+// Keep saved previews separate from source thumbnails and AI descriptions.
+// The host checks membership, file signatures and revision.
 function outputRequest(pictures, payload, signal) {
   const run = async () => {
     signal.throwIfAborted();
@@ -10,27 +10,62 @@ function outputRequest(pictures, payload, signal) {
   return runPhotoRender(pictures, signal, run);
 }
 
-function OutputThumbnail({ pictures, task, scanId, versionId, assetId, engine, alt, say, detail = false }) {
+function savedPreviewKey({ task, scanId, assetId, engine, detail = false }) {
   const saved = task.photoEdits?.[assetId];
-  const key = JSON.stringify([scanId, task.id, assetId, engine, saved?.savedAt, saved?.saved, detail]);
-  const [result, setResult] = useState({});
+  return JSON.stringify([scanId, task.id, assetId, engine, saved?.savedAt, saved?.saved, detail]);
+}
+
+function OutputThumbnail({ pictures, task, scanId, versionId, assetId, engine, alt, say, detail = false, original }) {
+  const key = savedPreviewKey({ task, scanId, assetId, engine, detail });
+  // A mounted card keeps its own cache hit even if scrolling other photos
+  // evicts that entry from the bounded cross-view cache.
+  const [result, setResult] = useState(() => ({ key, src: pictures.cache.get(key) }));
+  const placeholder = useRef(null);
   useEffect(() => {
-    if (pictures.cache.has(key)) return;
-    const controller = new AbortController();
-    const signal = controller.signal;
-    outputRequest(pictures, { method: 'savedThumbnail', taskId: task.id, revision: task.revision,
-      versionId, assetId, scanId, engine, detail }, signal).then(src => {
-      if (signal.aborted) return;
-      if (!detail) {
-        if (pictures.cache.size >= MAX_SELECTION) pictures.cache.delete(pictures.cache.keys().next().value);
-        pictures.cache.set(key, src);
-      }
-      setResult({ key, src });
-    }, error => { if (!signal.aborted) setResult({ key, error: error.message }); });
-    return () => controller.abort();
+    if (pictures.cache.has(key)) {
+      const src = pictures.cache.get(key);
+      if (result.key !== key || result.src !== src) setResult({ key, src });
+      return;
+    }
+    let observer, controller, timer, disposed = false;
+    function render() {
+      if (disposed || controller) return;
+      controller = new AbortController();
+      const { signal } = controller;
+      outputRequest(pictures, { method: 'savedThumbnail', taskId: task.id, revision: task.revision,
+        versionId, assetId, scanId, engine, detail }, signal).then(src => {
+        if (signal.aborted) return;
+        observer?.disconnect();
+        if (!detail) {
+          if (pictures.cache.size >= MAX_SELECTION) pictures.cache.delete(pictures.cache.keys().next().value);
+          pictures.cache.set(key, src);
+        }
+        setResult({ key, src });
+      }, error => {
+        if (!signal.aborted) {
+          observer?.disconnect();
+          setResult({ key, error: error.message });
+        }
+      });
+    }
+    // Avoid launching RAW processing for every saved photo in a long gallery,
+    // especially when scrolling rapidly or returning to a remembered position.
+    if (original && placeholder.current && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(entries => {
+        clearTimeout(timer);
+        if (entries.at(-1)?.isIntersecting) timer = setTimeout(render, 100);
+        else { controller?.abort(); controller = null; }
+      }, { root: placeholder.current.closest('.phg-center') });
+      observer.observe(placeholder.current);
+    } else render();
+    return () => { disposed = true; observer?.disconnect(); clearTimeout(timer); controller?.abort(); };
   }, [key, task.revision, versionId]);
   const src = pictures.cache.get(key) ?? (result.key === key && result.src);
-  return src ? h('img', { src, alt }) : h('span', { className: 'po-loading' },
+  if (!src && original && result.key === key && result.error) {
+    return h('span', { title: result.error }, original, h('span', { className: 'phg-edit-fallback' },
+      say('已修预览不可用 · 原图', 'Edit unavailable · Original')));
+  }
+  return src ? h('img', { src, alt, decoding: 'async' }) : h('span', { className: 'po-loading', ref: placeholder },
     result.key === key && result.error ? say('预览失败', 'Preview unavailable') : say('正在更新预览…', 'Updating preview…'));
 }
 

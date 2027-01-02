@@ -94,14 +94,23 @@ function usePhotoViewer({ data, byId, rows, notes, root, onModalChange, mounted,
     return () => clearTimeout(timer);
   }, [viewer, sequence.length]);
 
+  function editedSource(view, id) {
+    if (!view?.gallery) return;
+    const original = view.flipped.has(id) ? !view.gallery.originals : view.gallery.originals;
+    if (original) return;
+    return view.gallery.edits.get(id)?.detail;
+  }
   async function loadOriginal(id) {
     const view = viewing.current;
-    if (demo || !byId.get(id)?.hasPreview || !view?.ids.includes(id) || view.requested.has(id) || view.raw?.id === id) return;
+    const edited = editedSource(view, id);
+    if (!view?.ids.includes(id) || (!edited && (demo || !byId.get(id)?.hasPreview)) || view.requested.has(id) || view.raw?.id === id) return;
     view.requested.add(id);
-    const signal = AbortSignal.any([mounted.current.signal, view.controller.signal]);
+    const controller = new AbortController();
+    view.loads.set(id, controller);
+    const signal = AbortSignal.any([mounted.current.signal, view.controller.signal, controller.signal]);
     setOriginals(old => ({ ...old, [id]: { status: 'loading' } }));
     try {
-      const image = await readImage(id, 'full', signal);
+      const image = edited ? await edited(signal) : await readImage(id, 'full', signal);
       if (signal.aborted) return;
       const url = photoUrl(view, id, image);
       setOriginals(old => ({ ...old, [id]: { status: 'ready', url } }));
@@ -135,7 +144,7 @@ function usePhotoViewer({ data, byId, rows, notes, root, onModalChange, mounted,
     }
   }
 
-  function open(ids, { sequence = rows.map(item => item.assetId) } = {}) {
+  function open(ids, { sequence = rows.map(item => item.assetId), gallery = viewing.current?.gallery } = {}) {
     actions.dismiss();
     const paging = !!viewing.current && ids.length === 1;
     if (!viewing.current) {
@@ -143,23 +152,35 @@ function usePhotoViewer({ data, byId, rows, notes, root, onModalChange, mounted,
       setInfo(false);
     }
     endView(viewing.current);
-    const view = { ids, sequence, controller: new AbortController(), requested: new Set(), urls: new Map() };
+    const view = { ids, sequence, gallery, flipped: new Set(), loads: new Map(),
+      controller: new AbortController(), requested: new Set(), urls: new Map() };
     viewing.current = view;
     setViewer(ids);
     setStatus('');
     setZoom([1, 1]);
     setOriginals({});
-    if (demo) return;
-    // Both sources are JPEGs. Only the strip uses thumbnails. Skip files passed over while paging.
+    // Gallery edits and unedited sources share the same paging cancellation.
     if (!paging) {
       ids.forEach(id => { void loadOriginal(id); });
-    } else if (byId.get(ids[0])?.hasPreview) {
+    } else if (editedSource(view, ids[0]) || (!demo && byId.get(ids[0])?.hasPreview)) {
       setOriginals({ [ids[0]]: { status: 'loading' } });
       view.previewTimer = setTimeout(() => {
         view.previewTimer = null;
         if (!view.controller.signal.aborted && viewing.current === view) void loadOriginal(ids[0]);
       }, 100);
     }
+  }
+  function switchPreview(id) {
+    const view = viewing.current;
+    if (!view?.gallery?.edits.has(id) || view.raw?.id === id) return;
+    if (view.previewTimer != null) { clearTimeout(view.previewTimer); view.previewTimer = null; }
+    if (!view.flipped.delete(id)) view.flipped.add(id);
+    view.loads.get(id)?.abort();
+    view.requested.delete(id);
+    releasePhoto(view, id);
+    changeZoom(view.ids.indexOf(id), 0);
+    setOriginals(old => ({ ...old, [id]: null }));
+    void loadOriginal(id);
   }
   function navigate(delta) {
     const id = viewerIndex >= 0 && sequence[viewerIndex + delta];
@@ -198,7 +219,7 @@ function usePhotoViewer({ data, byId, rows, notes, root, onModalChange, mounted,
         [h('dt', { key: label + 'label' }, label), h('dd', { key: label }, value)])),
       ['missing', 'unreadable'].includes(meta.status) && h('p', null, t(meta.status)),
       studio.links(id),
-      single && !data.indexing && item.canDecodeRaw && !decoded && h('div', { className: 'pv-raw' },
+      single && !data.indexing && item.canDecodeRaw && !decoded && !editedSource(viewing.current, id) && h('div', { className: 'pv-raw' },
         h('p', null, item.hasPreview ? t('detailHint') : t('decodeHint')),
         !image?.decoding && button(t('decode'), () => develop(id), { disabled: image?.status === 'loading' })),
       decoded && h('p', null, t('decoded') + ' · ' + image.dimensions),
@@ -240,9 +261,9 @@ function usePhotoViewer({ data, byId, rows, notes, root, onModalChange, mounted,
         frame.dataset.x = event.clientX - (Number(frame.dataset.panX) || 0);
         frame.dataset.y = event.clientY - (Number(frame.dataset.panY) || 0);
       },
-      onPointerMove: event => {
+      onPointerMove: scale === 1 ? undefined : event => {
         const frame = event.currentTarget;
-        if (!frame.hasPointerCapture(event.pointerId) || scale === 1) return;
+        if (!frame.hasPointerCapture(event.pointerId)) return;
         const photo = frame.firstElementChild;
         const width = frame.clientWidth, height = frame.clientHeight;
         const ratio = photo.naturalWidth / photo.naturalHeight || 1;
@@ -296,9 +317,15 @@ function usePhotoViewer({ data, byId, rows, notes, root, onModalChange, mounted,
     if (!single || nearby.length < 2) return null;
     return h('nav', { className: 'pv-strip', 'aria-label': t('strip') }, nearby.map(id => {
       const shot = byId.get(id);
+      // Reuse the current proof or an existing thumbnail. Do not launch ART
+      // for neighboring RAW files while paging through a directory.
+      const view = viewing.current;
+      const preview = editedSource(view, id) && view.gallery.edits.get(id).preview;
+      const saved = preview && (preview.pictures.cache.get(savedPreviewKey(preview)) ?? originals[id]?.url);
       return h('button', { type: 'button', key: id, className: 'pv-film-frame',
         'aria-current': id === viewer[0] ? 'true' : undefined, 'aria-label': shot.name, title: shot.name,
-        onClick: () => { if (id !== viewer[0]) open([id], { sequence }); } }, thumbnailView(shot));
+        onClick: () => { if (id !== viewer[0]) open([id], { sequence }); } },
+        saved ? h('img', { src: saved, alt: '' }) : thumbnailView(shot));
     }));
   }
   function picks(id) {
@@ -324,39 +351,46 @@ function usePhotoViewer({ data, byId, rows, notes, root, onModalChange, mounted,
   }
   function copyPane(index) {
     const id = viewer[index], image = currentImage(index);
-    if (demo || (image && image.src === originals[id]?.url)) void actions.copy(byId.get(id), 'image', { image });
+    const edited = editedSource(viewing.current, id);
+    if ((demo && !edited) || (image && image.src === originals[id]?.url)) void actions.copy(byId.get(id), 'image', { image, edited });
   }
   function pane(id, index, studio) {
     const item = byId.get(id), image = originals[id];
     const source = image?.url;
     const exposure = exposureText(item.metadata);
     const name = demo ? (t('localeCode') === 'zh' ? item.caption : item.captionEn) : item.name;
-    const hasImage = demo || !!source;
+    const edited = editedSource(viewing.current, id);
+    const hasImage = (demo && !edited) || !!source;
+    const zh = t('localeCode') === 'zh';
     return h('section', { className: 'phg-view', key: id },
       h('header', { className: 'pv-head' },
         h('div', { className: 'pv-title' },
           single && button(h('span', null, viewerIcon('back'), t('backGrid')), close, { 'aria-label': t('closePhoto'), className: 'pv-back' }),
-          h('strong', { title: item.name }, name), sourceTools(item)),
+          h('strong', { title: item.name }, name),
+          viewing.current?.gallery?.edits.has(id) && button(edited ? (zh ? '查看原图' : 'Show original') : (zh ? '查看已修' : 'Show edit'),
+            () => switchPreview(id), { className: 'pv-load', disabled: !!image?.decoding,
+              title: edited ? (zh ? '正在查看独立修图效果' : 'Showing saved edit') : (zh ? '正在查看原图' : 'Showing original') }),
+          sourceTools(item)),
         single && viewerIndex >= 0 && h('span', { className: 'pv-count', 'aria-live': 'polite' }, (viewerIndex + 1) + ' / ' + sequence.length),
-        h('div', { className: 'pv-tools' }, (hasImage || item.hasPreview) && zoomTools(index),
+        h('div', { className: 'pv-tools' }, single && studio.deskButton, (hasImage || item.hasPreview) && zoomTools(index),
           button(viewerIcon('copy'), () => copyPane(index), { className: 'pv-copy', disabled: !hasImage,
             'aria-label': actions.copyLabel, title: actions.copyLabel + (single ? ' (Ctrl / ⌘ + C)' : '') }),
           infoButton(index))),
       h('div', { className: 'pv-body' },
         h('div', { className: 'pv-stage', onContextMenu: event => actions.photoMenu(event, id, {
-          pane: index, image: currentImage(index),
+          pane: index, image: currentImage(index), edited,
           zoom: hasImage && { id: 'zoom', label: t(zoom[index] === 1 ? 'zoomIn' : 'fitHint'),
             run: () => changeZoom(index, zoom[index] === 1 ? 1 : 0) },
         }) },
           hasImage ? h('div', { className: 'pv-canvas',
             style: { '--pv-scale': zoom[index] }, ...gestures(index) },
-            demo ? h('div', { className: 'pv-sample', role: 'img', 'aria-label': item.name }, thumbnailView(item))
+            demo && !edited ? h('div', { className: 'pv-sample', role: 'img', 'aria-label': item.name }, thumbnailView(item))
               : h('img', { src: source, alt: item.name, draggable: false, onError: () => imageError(id, source),
                 style: { width: '100%', height: '100%' } }))
             : image?.status === 'loading' ? h('span', { className: 'pv-loading', role: 'status' }, t('loading'))
             : h('div', { className: 'pv-missing' }, viewerIcon('camera', 32),
-              h('p', null, t(!item.hasPreview ? missingLabel(item) : 'unavailable')),
-              item.hasPreview && button(t('retry'), () => loadOriginal(id), { disabled: !!image?.decoding }),
+              h('p', null, edited ? (zh ? '无法生成已修预览，请重试或查看原图。' : 'Edit unavailable. Retry or view original.') : t(!item.hasPreview ? missingLabel(item) : 'unavailable')),
+              (item.hasPreview || edited) && button(t('retry'), () => loadOriginal(id), { disabled: !!image?.decoding }),
               !data.indexing && !item.hasPreview && item.canDecodeRaw && info !== index && button(t('info'), () => setInfo(index))),
           single && viewerIndex >= 0 && arrow(-1), single && viewerIndex >= 0 && arrow(1)),
         info === index && photoEvidence(item, studio)),
@@ -390,7 +424,8 @@ function usePhotoViewer({ data, byId, rows, notes, root, onModalChange, mounted,
       'aria-label': t('preview'), ref: modal, tabIndex: -1, onKeyDown: keys, 'data-compare': !single || undefined },
       !single && h('header', { className: 'pv-compare' },
         button(h('span', null, viewerIcon('back'), t('backGrid')), close, { 'aria-label': t('closePhoto') }),
-        h('strong', null, t('compare')), button(t('sync'), () => setSync(!sync), { 'aria-pressed': sync })),
+        h('strong', null, t('compare')), row('pv-compare-tools', studio.deskButton,
+          button(t('sync'), () => setSync(!sync), { 'aria-pressed': sync }))),
       h('div', { className: 'phg-views' }, viewer.map((id, index) => pane(id, index, studio))),
       status && h('p', { className: 'pv-status', role: 'status' }, status));
   }
